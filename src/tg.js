@@ -234,6 +234,26 @@ class Conversation {
   }
 }
 
+// אבחון: איזה חשבון מחובר והאם יש לו היסטוריה עם הדרייבוט
+export async function diagnose(d) {
+  const out = {};
+  try {
+    const c = await getConv(d);
+    const me = await c.client.getMe();
+    out.me = { id: String(me.id), name: [me.firstName, me.lastName].filter(Boolean).join(' '), username: me.username, phone: me.phone ? me.phone.slice(0, 5) + '…' + me.phone.slice(-3) : null };
+    out.bot = { id: String(c.bot.id), username: c.bot.username, flags: Object.keys(c.bot).filter(k => c.bot[k] === true) };
+    const hist = await c.client.getMessages(c.bot, { limit: 3 });
+    out.history = hist.length;
+    out.lastDate = hist[0]?.date ? new Date(hist[0].date * 1000).toISOString() : null;
+    try {
+      const full = await c.client.invoke(new Api.users.GetFullUser({ id: c.bot }));
+      out.full = Object.keys(full.fullUser).filter(k => full.fullUser[k] === true);
+    } catch (e) { out.fullErr = e.errorMessage || e.message; }
+  } catch (e) { out.err = e.errorMessage || e.message; }
+  console.log('DIAG', d.id, d.name, JSON.stringify(out));
+  return out;
+}
+
 export const hasButton = (ev, re) => buttonsOf(ev.msg).some(b => re.test(b.text || ''));
 export const buttonTexts = ev => buttonsOf(ev.msg).map(b => b.text);
 

@@ -1,6 +1,6 @@
 // התהליך: הודעה מוואטסאפ -> תיעוד בדרייבוט מהחשבון של הסדרן
 import { Rides, Dispatchers } from './db.js';
-import { openConversation, hasButton, buttonTexts } from './tg.js';
+import { openConversation, hasButton, buttonTexts, diagnose } from './tg.js';
 import { parseRide, desiredPrice, botPriceIsSafe } from './parse.js';
 
 const FIX_TIMEOUT = Number(process.env.FIX_TIMEOUT_MIN || 10) * 60 * 1000;
@@ -117,6 +117,7 @@ async function runRide(rideId) {
   } catch (e) {
     waitingFix.delete(rideId);
     const raw = e.errorMessage || e.message || '';
+    if (/BOT_ACCESS_RESTRICTED/.test(raw) && d) diagnose(d).catch(() => {});
     if (/BOT_ACCESS_RESTRICTED/.test(raw)) e.message = 'לחשבון הטלגרם שלך אין גישה לדרייבוט (הבוט פתוח רק למשתמשים מאושרים)';
     else if (/USER_IS_BLOCKED|YOU_BLOCKED_USER/.test(raw)) e.message = 'הדרייבוט חסום בחשבון הטלגרם שלך';
     else if (/FLOOD_WAIT/.test(raw)) e.message = 'טלגרם ביקש להאט — נסה שוב בעוד כמה דקות';
