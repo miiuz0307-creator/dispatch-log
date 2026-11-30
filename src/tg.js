@@ -193,7 +193,7 @@ class Conversation {
   async waitFor(pred, label, timeout = 30000) {
     const start = Date.now();
     while (Date.now() - start < timeout) {
-      try { await this.c.poll(); } catch (e) { if (/FLOOD/.test(e.errorMessage || '')) await sleep(3000); }
+      try { await this.c.poll(); } catch (e) { console.log('poll err', e.errorMessage || e.message); if (/FLOOD/.test(e.errorMessage || '')) await sleep(3000); }
       const ev = this.c.events.find(e => e.seq > this.cursor && pred(e));
       if (ev) {
         this.cursor = ev.seq;
@@ -207,6 +207,11 @@ class Conversation {
       await sleep(900);
     }
     const last = this.c.events[this.c.events.length - 1];
+    try {
+      const msgs = await this.c.client.getMessages(this.c.bot, { limit: 5 });
+      console.log('DEBUG timeout', label, 'cursor', this.cursor, 'seq', this.c.seq, 'events', this.c.events.length,
+        JSON.stringify(msgs.map(m => ({ id: m.id, out: m.out, date: m.date, edit: m.editDate, t: (m.message || '').slice(0, 40), rows: (m.replyMarkup?.rows || []).length }))));
+    } catch (e) { console.log('DEBUG timeout fetch err', e.message); }
     const err = new Error(`הבוט לא ענה בשלב: ${label}`);
     err.botText = last?.text || '';
     throw err;
