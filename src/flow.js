@@ -116,6 +116,10 @@ async function runRide(rideId) {
     await notify.react(ride, '✅');
   } catch (e) {
     waitingFix.delete(rideId);
+    const raw = e.errorMessage || e.message || '';
+    if (/BOT_ACCESS_RESTRICTED/.test(raw)) e.message = 'לחשבון הטלגרם שלך אין גישה לדרייבוט (הבוט פתוח רק למשתמשים מאושרים)';
+    else if (/USER_IS_BLOCKED|YOU_BLOCKED_USER/.test(raw)) e.message = 'הדרייבוט חסום בחשבון הטלגרם שלך';
+    else if (/FLOOD_WAIT/.test(raw)) e.message = 'טלגרם ביקש להאט — נסה שוב בעוד כמה דקות';
     const detail = e.botText ? `\nהבוט כתב: ${e.botText.slice(0, 300)}` : '';
     Rides.update(rideId, { status: 'failed', error: e.message + detail });
     L(`❌ ${e.message}${detail.replace(/\n/g, ' ')}`);
