@@ -66,3 +66,19 @@ t('פיצול רשימה של כמה נסיעות', () => {
 });
 t('נסיעה אחת — לא מתפצלת', () => assert.equal(splitRides('בב ים 220ש ללא פון\nדסלר\n0504107826\n\n0532306885').length, 1));
 t('קו מפריד', () => assert.equal(splitRides('א ב 100ש\n0501234567\n0527654321\n-----\nג ד 200ש\n0501234568\n0527654322').length, 2));
+
+t('ק בשורה לפני טלפון הנהג', () => {
+  const p = parseRide('פ שמש 50\nקיבלת מיאיר\n0534151606\nק\n0557772193');
+  assert.equal(p.rideText, 'פ שמש 50\nקיבלת מיאיר');
+  assert.equal(p.customerPhone, '0534151606');
+  assert.equal(p.driverPhone, '0557772193');
+});
+t('ק באותה שורה עם טלפון הנהג', () => {
+  const p = parseRide('בב שמש 350\n0583232213\nק 0533741433');
+  assert.equal(p.rideText, 'בב שמש 350');
+  assert.equal(p.driverPhone, '0533741433');
+  assert.equal(p.customerPhone, '0583232213');
+});
+t('ק צמוד למספר', () => assert.equal(parseRide('א ב 100ש\n0501234567\nק0527654321').driverPhone, '0527654321'));
+t('ק בסוף שורת הטקסט', () => assert.equal(parseRide('בב שמש 350 קיבלת מיאיר ק\n0583232213\n0533741433').rideText, 'בב שמש 350 קיבלת מיאיר'));
+t('פיצול רשימה עם ק', () => assert.equal(splitRides('א ב 100ש\n0501234567\nק\n0527654321\nג ד 200ש\n0501234568\nק 0527654322').length, 2));

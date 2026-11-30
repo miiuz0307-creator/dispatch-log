@@ -30,20 +30,28 @@ export function parseRide(raw) {
   const phones = [];
   const textLines = [];
   let override = null;
+  let driverMarked = null;   // טלפון שסומן ב"ק" (קיבל) = הנהג
+  let markNext = false;      // שורה "ק" לבד — הטלפון הבא הוא של הנהג
+  const RE_K = /^(?:ק|ק'|ק׳|ק:|ק\.|קיבל|קיבל:)$/;
 
   for (const line of lines) {
     const ov = parseChargeOverride(line);
     if (ov !== null) { override = ov; continue; }
+    if (RE_K.test(line.replace(/\s+/g, ''))) { markNext = true; continue; }
     const found = line.match(PHONE_RE) || [];
     const valid = found.map(normalizePhone).filter(isValidIsraeliPhone);
     valid.forEach(p => phones.push(p));
-    // שורה שהיא רק טלפון/ים — לא חלק מהטקסט
-    const rest = line.replace(PHONE_RE, '').replace(/[\s\-+.,|]/g, '');
-    if (!valid.length || rest.length > 0) {
-      const clean = valid.length ? line.replace(PHONE_RE, '').trim() : line;
-      if (clean) textLines.push(clean);
+    const restRaw = valid.length ? line.replace(PHONE_RE, '').trim() : line;
+    const restIsK = valid.length && RE_K.test(restRaw.replace(/[\s\-+.,|]/g, ''));
+    if (valid.length && (markNext || restIsK)) { driverMarked = valid[valid.length - 1]; markNext = false; }
+    // שורה שהיא רק טלפון/ים (או "ק" + טלפון) — לא חלק מהטקסט
+    const rest = restRaw.replace(/[\s\-+.,|]/g, '');
+    if (!valid.length || (rest.length > 0 && !restIsK)) {
+      if (restRaw) textLines.push(restRaw);
     }
   }
+  // "ק" שנשאר בסוף שורת טקסט (למשל "קיבלת מיאיר ק") — מורידים
+  if (textLines.length) textLines[textLines.length - 1] = textLines[textLines.length - 1].replace(/\s+ק['׳:.]?$/, '').trim();
 
   const rideText = textLines.join('\n');
   const pm = rideText.match(PRICE_RE);
@@ -55,8 +63,8 @@ export function parseRide(raw) {
 
   const result = {
     rideText,
-    customerPhone: phones.length >= 2 ? phones[0] : null,
-    driverPhone: phones.length >= 2 ? phones[phones.length - 1] : null,
+    customerPhone: phones.length >= 2 ? (phones.find(p => p !== driverMarked) || phones[0]) : null,
+    driverPhone: phones.length >= 2 ? (driverMarked || phones[phones.length - 1]) : null,
     phonesCount: phones.length,
     override,
     textPrice,

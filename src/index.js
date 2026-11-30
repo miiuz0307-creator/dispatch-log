@@ -2,7 +2,7 @@ import path from 'node:path';
 import { seedDispatchers, Rides } from './db.js';
 import { startServer } from './server.js';
 import { startWa } from './wa.js';
-import { enqueue } from './flow.js';
+import { enqueue, drain } from './flow.js';
 
 const n = seedDispatchers(path.resolve('dispatchers.csv'));
 if (n) console.log(`נטענו ${n} סדרנים`);
@@ -18,3 +18,9 @@ for (const r of Rides.pendingOnStart()) {
 
 process.on('unhandledRejection', e => console.error('unhandled', e));
 
+
+process.on('SIGTERM', async () => {
+  console.log('SIGTERM — מסיים נסיעה פעילה לפני כיבוי');
+  await drain();
+  process.exit(0);
+});

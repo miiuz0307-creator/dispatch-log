@@ -54,9 +54,24 @@ async function runRide(rideId) {
   finally { const r = Rides.byId(rideId); if (r?.batch_id) await checkBatch(r.batch_id).catch(() => {}); }
 }
 
+// כיבוי מסודר (עדכון גרסה): לא מתחילים נסיעות חדשות, מחכים שהנוכחית תסתיים
+let shuttingDown = false;
+let activeRides = 0;
+export async function drain(maxMs = 50000) {
+  shuttingDown = true;
+  const start = Date.now();
+  while (activeRides > 0 && Date.now() - start < maxMs) await new Promise(r => setTimeout(r, 500));
+}
+
 async function runRideInner(rideId) {
+  if (shuttingDown) return; // נשאר בתור — ימשיך אחרי ההפעלה מחדש
   const ride = Rides.byId(rideId);
   if (!ride || !['queued'].includes(ride.status)) return;
+  activeRides++;
+  try { await runRideBody(rideId, ride); } finally { activeRides--; }
+}
+
+async function runRideBody(rideId, ride) {
   const d = Dispatchers.byId(ride.dispatcher_id);
   const L = line => log(rideId, line);
   Rides.update(rideId, { status: 'running', error: null });

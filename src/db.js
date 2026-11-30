@@ -88,7 +88,7 @@ export const Rides = {
     db.prepare(`UPDATE rides SET ${keys.map(k => `${k}=@${k}`).join(',')}, updated_at=datetime('now') WHERE id=@id`).run({ ...fields, id });
   },
   recent: (n = 200) => db.prepare(`SELECT r.*, d.name AS dispatcher_name FROM rides r LEFT JOIN dispatchers d ON d.id=r.dispatcher_id ORDER BY r.id DESC LIMIT ?`).all(n),
-  pendingOnStart: () => db.prepare(`SELECT * FROM rides WHERE status IN ('queued','running') ORDER BY id`).all(),
+  pendingOnStart: () => db.prepare(`SELECT * FROM rides WHERE status IN ('queued','running','awaiting_price') ORDER BY id`).all(),
 };
 
 // טעינה ראשונית של רשימת הסדרנים
