@@ -1,14 +1,10 @@
 // טלגרם: חיבור החשבונות של הסדרנים (userbot) ושיחה עם הדרייבוט
-import tgPkg from 'telegram';
-import sessionsPkg from 'telegram/sessions/index.js';
-import eventsPkg from 'telegram/events/index.js';
-import editedPkg from 'telegram/events/EditedMessage.js';
+import { TelegramClient, Api } from 'teleproto';
+import { StringSession } from 'teleproto/sessions';
 import { Dispatchers } from './db.js';
 
-const { TelegramClient, Api } = tgPkg;
-const { StringSession } = sessionsPkg;
-const { NewMessage } = eventsPkg;
-const { EditedMessage } = editedPkg;
+// טקסט של הודעה — כולל "הודעות עשירות" (Rich) שהדרייבוט שולח
+export const msgText = m => (m?.message || (() => { try { return m?.richText || ''; } catch { return ''; } })() || '');
 
 const API_ID = Number(process.env.TG_API_ID || 0);
 const API_HASH = process.env.TG_API_HASH || '';
@@ -26,7 +22,7 @@ function makeClient(session = '') {
     appVersion: '1.0',
     langCode: 'he',
   });
-  c.setLogLevel('error');
+  try { c.setLogLevel('error'); } catch {}
   return c;
 }
 
@@ -157,11 +153,11 @@ async function getConv(d) {
     const msgs = await client.getMessages(bot, { limit: 8 });
     for (const m of msgs.reverse()) {
       if (m.out) continue;
-      const key = `${m.id}:${m.editDate || m.date}:${(m.message || '').length}:${(m.replyMarkup?.rows || []).length}`;
+      const key = `${m.id}:${m.editDate || m.date}:${msgText(m).length}:${(m.replyMarkup?.rows || []).length}`;
       if (c.seen.has(key)) continue;
       c.seen.add(key);
       if (c.primed) {
-        c.events.push({ seq: ++c.seq, kind: 'poll', msg: m, text: m.message || '' });
+        c.events.push({ seq: ++c.seq, kind: 'poll', msg: m, text: msgText(m) });
         if (c.events.length > 200) c.events.shift();
       }
     }
@@ -210,7 +206,7 @@ class Conversation {
     try {
       const msgs = await this.c.client.getMessages(this.c.bot, { limit: 5 });
       console.log('DEBUG timeout', label, 'cursor', this.cursor, 'seq', this.c.seq, 'events', this.c.events.length,
-        JSON.stringify(msgs.map(m => ({ id: m.id, out: m.out, date: m.date, edit: m.editDate, t: (m.message || '').slice(0, 40), rows: (m.replyMarkup?.rows || []).length }))));
+        JSON.stringify(msgs.map(m => ({ id: m.id, out: m.out, date: m.date, edit: m.editDate, t: msgText(m).slice(0, 60), cls: m.richMessage?.className, rm: m.replyMarkup?.className, rows: (m.replyMarkup?.rows || []).length }))));
     } catch (e) { console.log('DEBUG timeout fetch err', e.message); }
     const err = new Error(`הבוט לא ענה בשלב: ${label}`);
     err.botText = last?.text || '';
@@ -220,7 +216,7 @@ class Conversation {
   async lastBotMessage() {
     const msgs = await this.c.client.getMessages(this.c.bot, { limit: 1 });
     const m = msgs[0];
-    return m && !m.out ? { msg: m, text: m.message || '' } : null;
+    return m && !m.out ? { msg: m, text: msgText(m) } : null;
   }
 
   latest(ev) {
@@ -241,10 +237,11 @@ class Conversation {
     }
     try { await this.c.poll(); } catch {}
     this.cursor = this.c.seq;
-    if (btn.className === 'KeyboardButtonCallback') {
+    const data = btn.data || btn.type?.data;
+    if (data) {
       try {
         await this.c.client.invoke(new Api.messages.GetBotCallbackAnswer({
-          peer: this.c.bot, msgId: ev.msg.id, data: btn.data,
+          peer: this.c.bot, msgId: ev.msg.id, data,
         }));
       } catch (e) {
         // לפעמים הבוט לא מחזיר תשובה לכפתור — זה בסדר, ההמשך מגיע כהודעה/עריכה
