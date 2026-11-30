@@ -146,6 +146,7 @@ async function onMessage(sock, m) {
     return;
   }
 
+  if (Rides.duplicate(p.rideText, p.customerPhone, p.driverPhone)) return fail('כפול', '⚠️ הנסיעה הזאת כבר תועדה (או בתור) — לא מתעד פעמיים');
   const r = Rides.create({ ...base, dispatcher_id: d.id, status: 'queued', error: null });
   if (r.changes) enqueue(r.lastInsertRowid);
 }
@@ -172,8 +173,9 @@ async function onBatch(sock, m, phone, parts) {
     const row = { wa_msg_id: `${m.key.id}#${i + 1}`, wa_key: JSON.stringify(m.key), sender_phone: phone, raw,
       ride_text: p.rideText, customer_phone: p.customerPhone, driver_phone: p.driverPhone, price: null,
       dispatcher_id: d.id, batch_id: m.key.id, batch_idx: i + 1 };
+    if (!p.error && Rides.duplicate(p.rideText, p.customerPhone, p.driverPhone)) p.error = 'duplicate';
     if (p.error) {
-      const why = { missing_phone: 'חסר טלפון', missing_text: 'חסר טקסט', no_phones: 'אין טלפונים' }[p.error] || p.error;
+      const why = { missing_phone: 'חסר טלפון', missing_text: 'חסר טקסט', no_phones: 'אין טלפונים', duplicate: 'כבר תועדה' }[p.error] || p.error;
       Rides.create({ ...row, status: 'rejected', error: why });
       bad.push(`${i + 1}. ${(p.rideText || raw).split('\n')[0].slice(0, 40)} — ${why}`);
     } else {

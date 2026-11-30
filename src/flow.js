@@ -1,5 +1,8 @@
 // התהליך: הודעה מוואטסאפ -> תיעוד בדרייבוט מהחשבון של הסדרן
 import { Rides, Dispatchers, getSetting, setSetting } from './db.js';
+
+// שורה קבועה שמתווספת מתחת לטקסט של כל נסיעה (למשל "קיבל מיאיר")
+export const rideSuffix = () => (getSetting('ride_suffix') ?? process.env.RIDE_SUFFIX ?? '').trim();
 import { openConversation, hasButton, buttonTexts, diagnose, human } from './tg.js';
 import { parseRide, desiredPrice, botPriceIsSafe } from './parse.js';
 
@@ -103,7 +106,8 @@ async function runRideBody(rideId, ride) {
     if (rideNo) Rides.update(rideId, { tg_ride_no: rideNo });
 
     // 2. טקסט הנסיעה
-    await conv.send(p.rideText);
+    const suffix = rideSuffix();
+    await conv.send(suffix && !p.rideText.includes(suffix) ? `${p.rideText}\n${suffix}` : p.rideText);
     await conv.waitAny('אחרי טקסט הנסיעה');
 
     // 3. טלפון לקוח

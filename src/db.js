@@ -88,6 +88,9 @@ export const Rides = {
     db.prepare(`UPDATE rides SET ${keys.map(k => `${k}=@${k}`).join(',')}, updated_at=datetime('now') WHERE id=@id`).run({ ...fields, id });
   },
   recent: (n = 200) => db.prepare(`SELECT r.*, d.name AS dispatcher_name FROM rides r LEFT JOIN dispatchers d ON d.id=r.dispatcher_id ORDER BY r.id DESC LIMIT ?`).all(n),
+  // אותה נסיעה (טקסט+לקוח+נהג) שכבר תועדה או בתור ב-12 השעות האחרונות
+  duplicate: (text, cust, drv) => db.prepare(`SELECT id, status FROM rides WHERE ride_text=? AND customer_phone=? AND driver_phone=?
+    AND status IN ('queued','running','awaiting_price','done') AND created_at > datetime('now','-12 hours') LIMIT 1`).get(text, cust, drv),
   pendingOnStart: () => db.prepare(`SELECT * FROM rides WHERE status IN ('queued','running','awaiting_price') ORDER BY id`).all(),
 };
 

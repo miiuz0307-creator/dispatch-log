@@ -69,6 +69,12 @@
         <h2>קבוצת "מי קיבל"</h2>
         <div id="groupBox"></div>
       </div>
+      <div class="card">
+        <h2>שורה שתתווסף לכל נסיעה</h2>
+        <p class="muted">נכתבת בדרייבוט מתחת לטקסט של כל נסיעה. להשאיר ריק = בלי תוספת.</p>
+        <div class="row"><input id="suffix" placeholder="למשל: קיבל מיאיר"><button class="pri" onclick="saveSuffix()">שמור</button></div>
+        <div class="muted" id="suffixNow" style="margin-top:6px"></div>
+      </div>
     </section>
 
     <section id="tab-disp" class="hide">
@@ -133,6 +139,8 @@ async function loadStatus() {
       ${w.qr ? `<details style="margin-top:10px"><summary class="muted">או סריקת QR ממכשיר אחר</summary><img src="${w.qr}" style="width:240px;max-width:100%"></details>` : ''}`;
   }
   $('#waBox').innerHTML = h;
+  $('#suffixNow').textContent = s.suffix ? `כרגע: "${s.suffix}"` : 'כרגע: בלי תוספת';
+  if (document.activeElement !== $('#suffix') && !$('#suffix').dataset.touched) $('#suffix').value = s.suffix || '';
 
   let g = s.group.id
     ? `<div>✅ <b>${esc(s.group.name)}</b></div><div style="margin-top:8px"><button onclick="pickGroup()">החלפת קבוצה</button></div>`
@@ -143,6 +151,8 @@ async function loadStatus() {
   $('#groupBox').innerHTML = g;
   if (groupsCache) filterGroups('');
 }
+async function saveSuffix() { await api('/api/suffix', { method: 'POST', body: { suffix: $('#suffix').value } }); $('#suffix').dataset.touched = ''; loadStatus(); }
+document.addEventListener('input', e => { if (e.target.id === 'suffix') e.target.dataset.touched = '1'; });
 async function pair() { await api('/api/wa/pair', { method: 'POST', body: { phone: $('#pairPhone').value } }); setTimeout(loadStatus, 2500); setTimeout(loadStatus, 6000); }
 async function waLogout() { if (confirm('לנתק את הוואטסאפ של הבוט?')) { await api('/api/wa/logout', { method: 'POST' }); loadStatus(); } }
 async function pickGroup() { groupsCache = await api('/api/groups'); if (!groupsCache.length) alert('הבוט לא מחובר או לא נמצא באף קבוצה'); loadStatus(); }

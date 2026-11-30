@@ -36,6 +36,7 @@ export function startServer() {
     res.json({
       wa: { status: wa.status, me: wa.me, pairingCode: wa.pairingCode, qr: wa.qr ? await QRCode.toDataURL(wa.qr) : null },
       group: { id: getSetting('group_jid'), name: getSetting('group_name') },
+      suffix: getSetting('ride_suffix') ?? process.env.RIDE_SUFFIX ?? '',
     });
   });
   app.post('/api/wa/pair', auth, async (req, res) => { await requestPairing(req.body.phone); res.json({ ok: true }); });
@@ -45,6 +46,8 @@ export function startServer() {
     setSetting('group_jid', req.body.id); setSetting('group_name', req.body.name || '');
     res.json({ ok: true });
   });
+
+  app.post('/api/suffix', auth, (req, res) => { setSetting('ride_suffix', String(req.body.suffix || '').trim()); res.json({ ok: true }); });
 
   // ----- סדרנים -----
   app.get('/api/dispatchers', auth, (_, res) => {
