@@ -1,5 +1,8 @@
 import path from 'node:path';
-import { seedDispatchers, Rides } from './db.js';
+import { seedDispatchers, Rides, getSetting, setSetting } from './db.js';
+
+// ביטול חד-פעמי של "קיבל מיאיר" (30.11)
+if (!getSetting('suffix_reset_1')) { setSetting('ride_suffix', ''); setSetting('suffix_reset_1', '1'); }
 import { startServer } from './server.js';
 import { startWa } from './wa.js';
 import { enqueue, drain } from './flow.js';
