@@ -151,15 +151,23 @@ async function getConv(d) {
     throw new Error('החיבור לטלגרם של הסדרן נותק — צריך להתחבר מחדש');
   }
   const bot = await client.getEntity(BOT_USERNAME);
-  c = { client, bot, events: [], seq: 0 };
-  const push = kind => ev => {
-    const m = ev.message;
-    if (!m || m.out) return;
-    c.events.push({ seq: ++c.seq, kind, msg: m, text: m.message || '' });
-    if (c.events.length > 200) c.events.shift();
+  c = { client, bot, events: [], seq: 0, seen: new Set() };
+  // עדכונים בזמן אמת לא תמיד מגיעים — לכן קוראים את הצ'אט ישירות (polling)
+  c.poll = async () => {
+    const msgs = await client.getMessages(bot, { limit: 8 });
+    for (const m of msgs.reverse()) {
+      if (m.out) continue;
+      const key = `${m.id}:${m.editDate || m.date}:${(m.message || '').length}:${(m.replyMarkup?.rows || []).length}`;
+      if (c.seen.has(key)) continue;
+      c.seen.add(key);
+      if (c.primed) {
+        c.events.push({ seq: ++c.seq, kind: 'poll', msg: m, text: m.message || '' });
+        if (c.events.length > 200) c.events.shift();
+      }
+    }
+    c.primed = true;
   };
-  client.addEventHandler(push('new'), new NewMessage({ chats: [bot.id] }));
-  client.addEventHandler(push('edit'), new EditedMessage({ chats: [bot.id] }));
+  await c.poll();
   clients.set(d.id, c);
   return c;
 }
@@ -175,6 +183,7 @@ class Conversation {
 
   async send(text) {
     await human();
+    try { await this.c.poll(); } catch {}
     this.cursor = this.c.seq;
     await this.c.client.sendMessage(this.c.bot, { message: String(text) });
     this.log?.(`→ ${text}`);
@@ -184,16 +193,18 @@ class Conversation {
   async waitFor(pred, label, timeout = 30000) {
     const start = Date.now();
     while (Date.now() - start < timeout) {
+      try { await this.c.poll(); } catch (e) { if (/FLOOD/.test(e.errorMessage || '')) await sleep(3000); }
       const ev = this.c.events.find(e => e.seq > this.cursor && pred(e));
       if (ev) {
         this.cursor = ev.seq;
         this.lastText = ev.text;
         this.log?.(`← ${ev.text.slice(0, 200).replace(/\n/g, ' / ')}`);
-        await sleep(400);
+        await sleep(700);
+        try { await this.c.poll(); } catch {}
         // אם הבוט ערך את ההודעה מיד אחרי — ניקח את הגרסה האחרונה
         return this.latest(ev);
       }
-      await sleep(250);
+      await sleep(900);
     }
     const last = this.c.events[this.c.events.length - 1];
     const err = new Error(`הבוט לא ענה בשלב: ${label}`);
@@ -217,6 +228,7 @@ class Conversation {
       err.botText = ev.text + '\n[כפתורים: ' + buttonsOf(ev.msg).map(b => b.text).join(' | ') + ']';
       throw err;
     }
+    try { await this.c.poll(); } catch {}
     this.cursor = this.c.seq;
     if (btn.className === 'KeyboardButtonCallback') {
       try {
