@@ -244,6 +244,10 @@ export async function diagnose(d) {
     out.bot = { id: String(c.bot.id), username: c.bot.username, flags: Object.keys(c.bot).filter(k => c.bot[k] === true) };
     const hist = await c.client.getMessages(c.bot, { limit: 3 });
     out.history = hist.length;
+    try {
+      const dialogs = await c.client.getDialogs({ limit: 200 });
+      out.bots = dialogs.filter(x => x.entity?.bot).map(x => `${x.entity.firstName || ''} @${x.entity.username || ''} #${x.entity.id}`).slice(0, 30);
+    } catch (e) { out.dialogsErr = e.errorMessage || e.message; }
     out.lastDate = hist[0]?.date ? new Date(hist[0].date * 1000).toISOString() : null;
     try {
       const full = await c.client.invoke(new Api.users.GetFullUser({ id: c.bot }));
