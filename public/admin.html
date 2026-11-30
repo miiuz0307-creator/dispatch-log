@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>מי קיבל · ניהול</title>
+<style>
+  :root { --bg:#f4f5f7; --card:#fff; --ink:#1d2433; --mute:#6b7385; --line:#e3e6ec; --ok:#17924a; --bad:#c9302c; --warn:#b7791f; --acc:#2b5cd6; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Arial,sans-serif; background:var(--bg); color:var(--ink); font-size:15px; }
+  header { background:var(--ink); color:#fff; padding:14px 16px; font-weight:700; font-size:17px; position:sticky; top:0; z-index:5; }
+  nav { display:flex; gap:6px; padding:10px 12px; overflow-x:auto; background:#fff; border-bottom:1px solid var(--line); position:sticky; top:49px; z-index:4; }
+  nav button { flex:0 0 auto; }
+  main { padding:12px; max-width:900px; margin:auto; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:12px; }
+  h2 { font-size:16px; margin:0 0 10px; }
+  button { font:inherit; border:1px solid var(--line); background:#fff; border-radius:8px; padding:8px 12px; cursor:pointer; }
+  button.pri { background:var(--acc); color:#fff; border-color:var(--acc); }
+  button.on { background:var(--ink); color:#fff; }
+  button.danger { color:var(--bad); }
+  input, select { font:inherit; padding:9px 10px; border:1px solid var(--line); border-radius:8px; width:100%; }
+  .row { display:flex; gap:8px; align-items:center; }
+  .muted { color:var(--mute); font-size:13px; }
+  .pill { display:inline-block; padding:2px 8px; border-radius:99px; font-size:12px; font-weight:600; }
+  .g { background:#e3f5ea; color:var(--ok); } .r { background:#fbe7e6; color:var(--bad); } .y { background:#fdf3dc; color:var(--warn); } .n { background:#eef0f4; color:var(--mute); }
+  .disp { display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid var(--line); }
+  .disp:last-child { border:0; }
+  .disp .info { flex:1; min-width:0; }
+  .disp .name { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .switch { position:relative; width:44px; height:26px; flex:0 0 auto; }
+  .switch input { display:none; }
+  .switch span { position:absolute; inset:0; background:#cfd4dd; border-radius:99px; transition:.2s; }
+  .switch span:before { content:""; position:absolute; width:20px; height:20px; top:3px; right:3px; background:#fff; border-radius:50%; transition:.2s; }
+  .switch input:checked + span { background:var(--ok); }
+  .switch input:checked + span:before { transform:translateX(-18px); }
+  .ride { padding:10px 0; border-bottom:1px solid var(--line); }
+  .ride pre { white-space:pre-wrap; margin:4px 0; font-family:inherit; font-size:13px; color:var(--mute); }
+  .code { font-size:28px; letter-spacing:4px; font-weight:800; text-align:center; direction:ltr; padding:10px; background:#eef3ff; border-radius:10px; }
+  .logs { direction:rtl; font-family:ui-monospace,monospace; font-size:12px; white-space:pre-wrap; max-height:60vh; overflow:auto; }
+  .hide { display:none !important; }
+  #login { max-width:340px; margin:60px auto; }
+</style>
+</head>
+<body>
+<header>📋 מי קיבל · תיעוד נסיעות 8080</header>
+
+<div id="login" class="card hide">
+  <h2>כניסה</h2>
+  <input id="pw" type="password" placeholder="סיסמה">
+  <div style="height:8px"></div>
+  <button class="pri" style="width:100%" onclick="doLogin()">כניסה</button>
+  <div id="loginErr" class="muted" style="color:var(--bad);margin-top:6px"></div>
+</div>
+
+<div id="app" class="hide">
+  <nav>
+    <button data-tab="setup" class="on">⚙️ חיבורים</button>
+    <button data-tab="disp">👥 סדרנים</button>
+    <button data-tab="rides">🚕 נסיעות</button>
+    <button data-tab="logs">📜 יומן</button>
+  </nav>
+  <main>
+    <section id="tab-setup">
+      <div class="card">
+        <h2>וואטסאפ של הבוט</h2>
+        <div id="waBox"></div>
+      </div>
+      <div class="card">
+        <h2>קבוצת "מי קיבל"</h2>
+        <div id="groupBox"></div>
+      </div>
+    </section>
+
+    <section id="tab-disp" class="hide">
+      <div class="card">
+        <div class="row"><input id="q" placeholder="חיפוש שם או מספר" oninput="renderDisp()"></div>
+        <div class="muted" id="dispCount" style="margin-top:6px"></div>
+        <div id="dispList"></div>
+      </div>
+      <div class="card">
+        <h2>הוספת סדרן</h2>
+        <input id="newName" placeholder="שם"><div style="height:6px"></div>
+        <input id="newPhone" placeholder="מספר וואטסאפ" inputmode="tel"><div style="height:6px"></div>
+        <button class="pri" onclick="addDisp()">הוספה</button>
+      </div>
+    </section>
+
+    <section id="tab-rides" class="hide"><div class="card" id="rideList"></div></section>
+    <section id="tab-logs" class="hide"><div class="card logs" id="logBox"></div></section>
+  </main>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const api = async (url, opt = {}) => {
+  const r = await fetch(url, { headers: { 'content-type': 'application/json' }, ...opt, body: opt.body ? JSON.stringify(opt.body) : undefined });
+  if (r.status === 401 && url !== '/api/login') { showLogin(); throw new Error('auth'); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'שגיאה');
+  return j;
+};
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]));
+const local = p => p ? String(p).replace(/^972/, '0') : '';
+
+function showLogin() { $('#login').classList.remove('hide'); $('#app').classList.add('hide'); }
+async function doLogin() {
+  try { await api('/api/login', { method: 'POST', body: { password: $('#pw').value } }); start(); }
+  catch (e) { $('#loginErr').textContent = e.message; }
+}
+
+let tab = 'setup';
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  tab = b.dataset.tab;
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('main section').forEach(s => s.classList.toggle('hide', s.id !== 'tab-' + tab));
+  refresh();
+});
+
+// ---------- חיבורים ----------
+let groupsCache = null;
+async function loadStatus() {
+  const s = await api('/api/status');
+  const w = s.wa;
+  let h = '';
+  if (w.status === 'open') {
+    h = `<span class="pill g">מחובר</span> <span class="muted" dir="ltr">${local(w.me)}</span>
+         <div style="margin-top:10px"><button class="danger" onclick="waLogout()">ניתוק</button></div>`;
+  } else {
+    h = `<span class="pill ${w.status === 'qr' ? 'y' : 'r'}">${w.status === 'qr' ? 'מחכה לחיבור' : 'לא מחובר'}</span>
+      <p class="muted">הדרך הכי קלה מהטלפון: מקבלים קוד וּמקלידים אותו בוואטסאפ של הבוט ← הגדרות ← מכשירים מקושרים ← קישור מכשיר ← <b>קישור עם מספר טלפון</b>.</p>
+      <div class="row"><input id="pairPhone" value="0554415398" inputmode="tel" dir="ltr"><button class="pri" onclick="pair()">קבל קוד</button></div>
+      ${w.pairingCode ? `<div style="margin-top:10px" class="code">${esc(w.pairingCode)}</div>` : ''}
+      ${w.qr ? `<details style="margin-top:10px"><summary class="muted">או סריקת QR ממכשיר אחר</summary><img src="${w.qr}" style="width:240px;max-width:100%"></details>` : ''}`;
+  }
+  $('#waBox').innerHTML = h;
+
+  let g = s.group.id
+    ? `<div>✅ <b>${esc(s.group.name)}</b></div><div style="margin-top:8px"><button onclick="pickGroup()">החלפת קבוצה</button></div>`
+    : `<p class="muted">עוד לא נבחרה קבוצה. הוסף את מספר הבוט לקבוצה ואז בחר אותה כאן.</p><button class="pri" onclick="pickGroup()">בחירת קבוצה</button>`;
+  if (groupsCache) {
+    g += `<div style="margin-top:10px"><input placeholder="חיפוש קבוצה" oninput="filterGroups(this.value)"><div id="gl"></div></div>`;
+  }
+  $('#groupBox').innerHTML = g;
+  if (groupsCache) filterGroups('');
+}
+async function pair() { await api('/api/wa/pair', { method: 'POST', body: { phone: $('#pairPhone').value } }); setTimeout(loadStatus, 2500); setTimeout(loadStatus, 6000); }
+async function waLogout() { if (confirm('לנתק את הוואטסאפ של הבוט?')) { await api('/api/wa/logout', { method: 'POST' }); loadStatus(); } }
+async function pickGroup() { groupsCache = await api('/api/groups'); if (!groupsCache.length) alert('הבוט לא מחובר או לא נמצא באף קבוצה'); loadStatus(); }
+function filterGroups(q) {
+  $('#gl').innerHTML = groupsCache.filter(g => g.name.includes(q)).slice(0, 30).map(g =>
+    `<div class="disp"><div class="info"><div class="name">${esc(g.name)}</div><div class="muted">${g.size} משתתפים</div></div>
+     <button onclick='setGroup(${JSON.stringify(g.id)}, ${JSON.stringify(g.name)})'>בחר</button></div>`).join('');
+}
+async function setGroup(id, name) { await api('/api/group', { method: 'POST', body: { id, name } }); groupsCache = null; loadStatus(); }
+
+// ---------- סדרנים ----------
+let disp = [];
+async function loadDisp() { disp = await api('/api/dispatchers'); renderDisp(); }
+function renderDisp() {
+  const q = $('#q').value.trim();
+  const list = disp.filter(d => !q || d.name.includes(q) || local(d.wa_phone).includes(q.replace(/\D/g, '')) && q.replace(/\D/g, ''));
+  const conn = disp.filter(d => d.tg).length;
+  $('#dispCount').textContent = `${disp.length} סדרנים · ${conn} מחוברים לטלגרם · ${disp.filter(d => !d.active).length} חסומים`;
+  $('#dispList').innerHTML = list.map(d => `
+    <div class="disp">
+      <label class="switch" title="פעיל"><input type="checkbox" ${d.active ? 'checked' : ''} onchange="setActive(${d.id}, this.checked)"><span></span></label>
+      <div class="info">
+        <div class="name">${esc(d.name)}</div>
+        <div class="muted" dir="ltr" style="text-align:right">${local(d.wa_phone)}</div>
+        <div>${!d.active ? '<span class="pill r">חסום</span>' : d.tg ? `<span class="pill g">טלגרם מחובר</span> <span class="muted">${esc(d.tg_name || '')}</span>` : '<span class="pill n">טלגרם לא מחובר</span>'}</div>
+      </div>
+      <div class="row" style="flex-direction:column;gap:4px">
+        ${d.active ? `<button onclick="shareLink(${d.id})">🔗 קישור</button>` : ''}
+        ${d.tg ? `<button class="danger" onclick="tgLogout(${d.id})">נתק</button>` : ''}
+      </div>
+    </div>`).join('');
+}
+async function setActive(id, active) {
+  if (!active && !confirm('לחסום את הסדרן? החיבור לטלגרם שלו ינותק.')) return renderDisp();
+  await api(`/api/dispatchers/${id}/active`, { method: 'POST', body: { active } }); loadDisp();
+}
+async function tgLogout(id) { if (confirm('לנתק את הטלגרם של הסדרן?')) { await api(`/api/dispatchers/${id}/tg-logout`, { method: 'POST' }); loadDisp(); } }
+function shareLink(id) {
+  const d = disp.find(x => x.id === id);
+  const url = `${location.origin}/c/${d.token}`;
+  const text = `שלום ${d.name}, לחיבור הטלגרם שלך לתיעוד נסיעות 8080:\n${url}`;
+  location.href = `https://wa.me/${d.wa_phone}?text=${encodeURIComponent(text)}`;
+}
+async function addDisp() {
+  try { await api('/api/dispatchers', { method: 'POST', body: { name: $('#newName').value, wa_phone: $('#newPhone').value } });
+    $('#newName').value = ''; $('#newPhone').value = ''; loadDisp(); } catch (e) { alert(e.message); }
+}
+
+// ---------- נסיעות ----------
+const ST = { queued: ['בתור', 'n'], running: ['מתעד…', 'y'], awaiting_price: ['מחכה למחיר', 'y'], done: ['תועד', 'g'], failed: ['נכשל', 'r'], rejected: ['נדחה', 'r'] };
+async function loadRides() {
+  const rs = await api('/api/rides');
+  $('#rideList').innerHTML = rs.length ? rs.map(r => {
+    const [t, c] = ST[r.status] || [r.status, 'n'];
+    return `<div class="ride">
+      <div class="row" style="justify-content:space-between"><b>${esc(r.dispatcher_name || local(r.sender_phone) || '?')}</b><span class="pill ${c}">${t}</span></div>
+      <pre>${esc(r.ride_text)}</pre>
+      <div class="muted">לקוח ${esc(r.customer_phone)} · נהג ${esc(r.driver_phone)}${r.price ? ` · ${r.price}₪` : ''}${r.tg_ride_no ? ` · נסיעה ${r.tg_ride_no}` : ''}${r.charge_id ? ` · חיוב ${r.charge_id}` : ''}</div>
+      <div class="muted">${esc(r.created_at)} UTC</div>
+      ${r.error ? `<pre style="color:var(--bad)">${esc(r.error)}</pre>` : ''}
+      ${r.status === 'failed' ? `<button onclick="retry(${r.id})">נסה שוב</button>` : ''}
+    </div>`;
+  }).join('') : '<div class="muted">עוד אין נסיעות</div>';
+}
+async function retry(id) { await api(`/api/rides/${id}/retry`, { method: 'POST' }); loadRides(); }
+async function loadLogs() { const l = await api('/api/logs'); $('#logBox').textContent = l.slice().reverse().join('\n') || 'ריק'; }
+
+function refresh() {
+  ({ setup: loadStatus, disp: loadDisp, rides: loadRides, logs: loadLogs })[tab]().catch(() => {});
+}
+async function start() {
+  try { await api('/api/status'); } catch { return; }
+  $('#login').classList.add('hide'); $('#app').classList.remove('hide');
+  refresh();
+}
+setInterval(() => { if (!$('#app').classList.contains('hide') && tab !== 'disp' && !groupsCache) refresh(); }, 5000);
+start();
+</script>
+</body>
+</html>

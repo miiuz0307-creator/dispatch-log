@@ -1,0 +1,105 @@
+import express from 'express';
+import crypto from 'node:crypto';
+import path from 'node:path';
+import QRCode from 'qrcode';
+import { Dispatchers, Rides, getSetting, setSetting } from './db.js';
+import { wa, requestPairing, logoutWa, listGroups } from './wa.js';
+import { loginSendCode, loginVerify, logout } from './tg.js';
+import { logs, enqueue } from './flow.js';
+
+const PASSWORD = process.env.ADMIN_PASSWORD || 'admin8080';
+const TOKEN = crypto.createHash('sha256').update('dl:' + PASSWORD).digest('hex');
+const PUB = path.resolve('public');
+
+export function startServer() {
+  const app = express();
+  app.use(express.json());
+
+  const auth = (req, res, next) => {
+    const c = (req.headers.cookie || '').split(';').map(s => s.trim()).find(s => s.startsWith('dl='));
+    if (c && c.slice(3) === TOKEN) return next();
+    res.status(401).json({ error: 'נדרשת כניסה' });
+  };
+
+  app.get('/', (_, res) => res.sendFile(path.join(PUB, 'admin.html')));
+  app.get('/c/:token', (_, res) => res.sendFile(path.join(PUB, 'connect.html')));
+  app.get('/health', (_, res) => res.json({ ok: true, wa: wa.status }));
+
+  app.post('/api/login', (req, res) => {
+    if (req.body?.password !== PASSWORD) return res.status(401).json({ error: 'סיסמה שגויה' });
+    res.setHeader('Set-Cookie', `dl=${TOKEN}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000`);
+    res.json({ ok: true });
+  });
+
+  // ----- מצב כללי -----
+  app.get('/api/status', auth, async (_, res) => {
+    res.json({
+      wa: { status: wa.status, me: wa.me, pairingCode: wa.pairingCode, qr: wa.qr ? await QRCode.toDataURL(wa.qr) : null },
+      group: { id: getSetting('group_jid'), name: getSetting('group_name') },
+    });
+  });
+  app.post('/api/wa/pair', auth, async (req, res) => { await requestPairing(req.body.phone); res.json({ ok: true }); });
+  app.post('/api/wa/logout', auth, async (_, res) => { await logoutWa(); res.json({ ok: true }); });
+  app.get('/api/groups', auth, async (_, res) => res.json(await listGroups()));
+  app.post('/api/group', auth, (req, res) => {
+    setSetting('group_jid', req.body.id); setSetting('group_name', req.body.name || '');
+    res.json({ ok: true });
+  });
+
+  // ----- סדרנים -----
+  app.get('/api/dispatchers', auth, (_, res) => {
+    res.json(Dispatchers.all().map(d => ({
+      id: d.id, name: d.name, wa_phone: d.wa_phone, active: !!d.active,
+      tg: !!d.tg_session, tg_name: d.tg_name, tg_phone: d.tg_phone, token: d.token,
+    })));
+  });
+  app.post('/api/dispatchers', auth, (req, res) => {
+    try { Dispatchers.add(req.body.name, req.body.wa_phone); res.json({ ok: true }); }
+    catch { res.status(400).json({ error: 'המספר כבר קיים' }); }
+  });
+  app.post('/api/dispatchers/:id/active', auth, async (req, res) => {
+    const id = Number(req.params.id);
+    Dispatchers.update(id, { active: req.body.active ? 1 : 0 });
+    if (!req.body.active) await logout(id); // סדרן שעזב — מנתקים גם את הטלגרם
+    res.json({ ok: true });
+  });
+  app.post('/api/dispatchers/:id/tg-logout', auth, async (req, res) => { await logout(Number(req.params.id)); res.json({ ok: true }); });
+  app.delete('/api/dispatchers/:id', auth, async (req, res) => {
+    const id = Number(req.params.id); await logout(id); Dispatchers.remove(id); res.json({ ok: true });
+  });
+
+  // ----- נסיעות -----
+  app.get('/api/rides', auth, (_, res) => res.json(Rides.recent(200)));
+  app.post('/api/rides/:id/retry', auth, (req, res) => {
+    const r = Rides.byId(Number(req.params.id));
+    if (!r || !r.dispatcher_id) return res.status(400).json({ error: 'לא ניתן' });
+    Rides.update(r.id, { status: 'queued', error: null }); enqueue(r.id); res.json({ ok: true });
+  });
+  app.get('/api/logs', auth, (_, res) => res.json(logs.slice(-200)));
+
+  // ----- חיבור טלגרם של סדרן (דף אישי) -----
+  const byTok = (req, res) => {
+    const d = Dispatchers.byToken(req.params.token);
+    if (!d) { res.status(404).json({ error: 'קישור לא תקין' }); return null; }
+    if (!d.active) { res.status(403).json({ error: 'אין הרשאה' }); return null; }
+    return d;
+  };
+  app.get('/api/c/:token', (req, res) => {
+    const d = byTok(req, res); if (!d) return;
+    res.json({ name: d.name, wa_phone: d.wa_phone, connected: !!d.tg_session, tg_name: d.tg_name });
+  });
+  app.post('/api/c/:token/code', async (req, res) => {
+    const d = byTok(req, res); if (!d) return;
+    try { res.json(await loginSendCode(d.id, req.body.phone || d.wa_phone)); }
+    catch (e) { res.status(400).json({ error: e.errorMessage === 'PHONE_NUMBER_INVALID' ? 'מספר טלפון לא תקין' : (e.errorMessage || e.message) }); }
+  });
+  app.post('/api/c/:token/verify', async (req, res) => {
+    const d = byTok(req, res); if (!d) return;
+    try { res.json(await loginVerify(d.id, req.body.code, req.body.password)); }
+    catch (e) { res.status(400).json({ error: e.message }); }
+  });
+
+  app.use(express.static(PUB));
+  const port = Number(process.env.PORT || 3000);
+  app.listen(port, () => console.log('admin on', port));
+}

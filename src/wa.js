@@ -1,0 +1,175 @@
+// וואטסאפ: הבוט שיושב בקבוצת "מי קיבל"
+import makeWASocket, { useMultiFileAuthState, fetchLatestBaileysVersion, DisconnectReason, Browsers } from '@whiskeysockets/baileys';
+import pino from 'pino';
+import path from 'node:path';
+import fs from 'node:fs';
+import { DATA_DIR, Dispatchers, Rides, getSetting } from './db.js';
+import { parseRide } from './parse.js';
+import { enqueue, handleReply, setNotifier } from './flow.js';
+
+const AUTH_DIR = path.join(DATA_DIR, 'wa-auth');
+const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/$/, '');
+
+export const wa = { sock: null, status: 'disconnected', qr: null, pairingCode: null, me: null };
+let pairingPhone = null;
+let starting = false;
+
+export function requestPairing(phone) {
+  let d = String(phone).replace(/\D/g, '');
+  if (d.startsWith('0')) d = '972' + d.slice(1);
+  pairingPhone = d;
+  wa.pairingCode = null;
+  return restart();
+}
+
+export async function logoutWa() {
+  try { await wa.sock?.logout(); } catch {}
+  fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+  wa.status = 'disconnected'; wa.me = null;
+  return restart();
+}
+
+async function restart() {
+  try { wa.sock?.end(undefined); } catch {}
+  wa.sock = null;
+  return startWa();
+}
+
+export async function startWa() {
+  if (starting) return;
+  starting = true;
+  try {
+    fs.mkdirSync(AUTH_DIR, { recursive: true });
+    const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+    const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: undefined }));
+    const sock = makeWASocket({
+      version, auth: state, logger: pino({ level: 'silent' }),
+      browser: Browsers.ubuntu('Chrome'), markOnlineOnConnect: false, syncFullHistory: false,
+    });
+    wa.sock = sock;
+    wa.status = 'connecting';
+    sock.ev.on('creds.update', saveCreds);
+
+    sock.ev.on('connection.update', async u => {
+      if (u.qr) {
+        wa.qr = u.qr; wa.status = 'qr';
+        if (pairingPhone && !state.creds.registered && !wa.pairingCode) {
+          try { wa.pairingCode = await sock.requestPairingCode(pairingPhone); } catch (e) { console.error('pairing', e.message); }
+        }
+      }
+      if (u.connection === 'open') {
+        wa.status = 'open'; wa.qr = null; wa.pairingCode = null; pairingPhone = null;
+        wa.me = sock.user?.id?.split(':')[0];
+        console.log('WA connected', wa.me);
+      }
+      if (u.connection === 'close') {
+        const code = u.lastDisconnect?.error?.output?.statusCode;
+        wa.status = 'disconnected';
+        if (sock !== wa.sock) return;
+        if (code === DisconnectReason.loggedOut) {
+          fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+          wa.me = null;
+        }
+        setTimeout(() => restart(), code === DisconnectReason.loggedOut ? 1000 : 3000);
+      }
+    });
+
+    sock.ev.on('messages.upsert', async ({ messages, type }) => {
+      if (type !== 'notify') return;
+      for (const m of messages) {
+        try { await onMessage(sock, m); } catch (e) { console.error('onMessage', e); }
+      }
+    });
+  } finally {
+    starting = false;
+  }
+}
+
+function textOf(m) {
+  const msg = m.message || {};
+  return msg.conversation || msg.extendedTextMessage?.text || msg.imageMessage?.caption || '';
+}
+
+async function senderPhone(sock, key) {
+  const cands = [key.participantPn, key.participantAlt, key.participant].filter(Boolean);
+  for (const j of cands) if (j.endsWith('@s.whatsapp.net')) return j.split('@')[0].split(':')[0];
+  const lid = cands.find(j => j.endsWith('@lid'));
+  if (lid) {
+    try {
+      const pn = await sock.signalRepository?.lidMapping?.getPNForLID(lid);
+      if (pn) return pn.split('@')[0].split(':')[0];
+    } catch {}
+  }
+  return null;
+}
+
+async function onMessage(sock, m) {
+  const groupJid = getSetting('group_jid');
+  if (!groupJid || m.key.remoteJid !== groupJid || m.key.fromMe) return;
+  const text = textOf(m).trim();
+  if (!text) return;
+  const phone = await senderPhone(sock, m.key);
+
+  // ריפליי על נסיעה קיימת (תיקון מחיר / שוב)
+  const quotedId = m.message?.extendedTextMessage?.contextInfo?.stanzaId;
+  if (quotedId) {
+    const ride = Rides.byErrorMsg(quotedId) || Rides.byWaMsg(quotedId);
+    if (ride && /לחייב|^\s*שוב\s*$/.test(text)) {
+      if (handleReply(ride, text)) await react(m.key, '👍');
+      return;
+    }
+  }
+
+  const p = parseRide(text);
+  if (p.error === 'no_phones') return; // שיחה רגילה — מתעלמים
+
+  const d = phone ? Dispatchers.byWa(phone) : null;
+  const base = { wa_msg_id: m.key.id, wa_key: JSON.stringify(m.key), sender_phone: phone, raw: text,
+    ride_text: p.rideText, customer_phone: p.customerPhone, driver_phone: p.driverPhone, price: null };
+
+  const fail = async (error, reply) => {
+    Rides.create({ ...base, dispatcher_id: d?.id || null, status: 'rejected', error });
+    await react(m.key, '❌');
+    await sendText(reply, m);
+  };
+
+  if (!d) return fail('לא סדרן', '❌ המספר שלך לא רשום כסדרן במערכת');
+  if (!d.active) return fail('סדרן חסום', '❌ אין לך הרשאה לתעד נסיעות');
+  if (p.error === 'missing_phone') return fail('חסר טלפון', '❌ חסר טלפון: צריך טלפון לקוח ובסוף טלפון נהג');
+  if (p.error === 'missing_text') return fail('חסר טקסט', '❌ חסר טקסט הנסיעה');
+  if (!d.tg_session) {
+    await fail('טלגרם לא מחובר', '❌ הטלגרם שלך עוד לא מחובר למערכת. שלחתי לך קישור בפרטי');
+    if (PUBLIC_URL) await sock.sendMessage(`${d.wa_phone}@s.whatsapp.net`, { text: `שלום ${d.name},\nלחיבור הטלגרם שלך לתיעוד נסיעות:\n${PUBLIC_URL}/c/${d.token}` }).catch(() => {});
+    return;
+  }
+
+  const r = Rides.create({ ...base, dispatcher_id: d.id, status: 'queued', error: null });
+  if (r.changes) enqueue(r.lastInsertRowid);
+}
+
+async function react(key, emoji) {
+  try { await wa.sock?.sendMessage(key.remoteJid, { react: { text: emoji, key } }); } catch {}
+}
+
+async function sendText(text, quotedMsg) {
+  const jid = getSetting('group_jid');
+  try {
+    const sent = await wa.sock?.sendMessage(jid, { text }, quotedMsg ? { quoted: quotedMsg } : {});
+    return sent?.key?.id || null;
+  } catch { return null; }
+}
+
+setNotifier({
+  react: (ride, emoji) => react(JSON.parse(ride.wa_key), emoji),
+  reply: (ride, text) => {
+    const key = JSON.parse(ride.wa_key);
+    return sendText(text, { key, message: { conversation: ride.raw } });
+  },
+});
+
+export async function listGroups() {
+  if (!wa.sock || wa.status !== 'open') return [];
+  const g = await wa.sock.groupFetchAllParticipating();
+  return Object.values(g).map(x => ({ id: x.id, name: x.subject, size: x.participants?.length || 0 }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'he'));
+}

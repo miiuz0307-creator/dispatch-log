@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>חיבור טלגרם · 8080</title>
+<style>
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Arial,sans-serif; background:#f4f5f7; color:#1d2433; }
+  .card { background:#fff; border:1px solid #e3e6ec; border-radius:14px; padding:20px; max-width:380px; margin:40px auto; }
+  h1 { font-size:20px; margin:0 0 6px; }
+  p { color:#6b7385; font-size:14px; line-height:1.6; }
+  input { font:inherit; font-size:18px; padding:12px; border:1px solid #e3e6ec; border-radius:10px; width:100%; box-sizing:border-box; direction:ltr; text-align:center; }
+  button { font:inherit; font-size:17px; width:100%; padding:12px; margin-top:10px; border:0; border-radius:10px; background:#2b5cd6; color:#fff; cursor:pointer; }
+  button:disabled { opacity:.5; }
+  .err { color:#c9302c; font-size:14px; margin-top:8px; min-height:18px; }
+  .ok { font-size:40px; text-align:center; }
+  .hide { display:none; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1 id="hello">חיבור טלגרם</h1>
+  <p>כדי שהנסיעות שאתה שולח בקבוצת הוואטסאפ יתועדו בדרייבוט <b>בשם שלך</b>, צריך לחבר פעם אחת את הטלגרם שלך.</p>
+
+  <div id="s1">
+    <p>מספר הטלפון של הטלגרם שלך:</p>
+    <input id="phone" inputmode="tel">
+    <button id="b1" onclick="sendCode()">שלח לי קוד</button>
+  </div>
+
+  <div id="s2" class="hide">
+    <p>נשלח אליך קוד <b>בתוך אפליקציית הטלגרם</b> (הודעה מ-Telegram). הקלד אותו כאן:</p>
+    <input id="code" inputmode="numeric" autocomplete="one-time-code" placeholder="12345">
+    <div id="pwWrap" class="hide">
+      <p>לחשבון שלך יש סיסמה (אימות דו-שלבי). הקלד אותה:</p>
+      <input id="pw" type="password">
+    </div>
+    <button id="b2" onclick="verify()">אישור</button>
+  </div>
+
+  <div id="s3" class="hide">
+    <div class="ok">✅</div>
+    <p style="text-align:center">מחובר! מעכשיו הנסיעות שלך בקבוצה יתועדו בדרייבוט בשם שלך.</p>
+  </div>
+
+  <div class="err" id="err"></div>
+</div>
+<script>
+const tok = location.pathname.split('/').pop();
+const $ = s => document.querySelector(s);
+const show = id => ['s1','s2','s3'].forEach(x => $('#' + x).classList.toggle('hide', x !== id));
+const api = async (u, body) => {
+  const r = await fetch(u, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+  const j = await r.json(); if (!r.ok) throw new Error(j.error || 'שגיאה'); return j;
+};
+(async () => {
+  try {
+    const d = await api('/api/c/' + tok);
+    $('#hello').textContent = 'שלום ' + d.name;
+    $('#phone').value = String(d.wa_phone).replace(/^972/, '0');
+    if (d.connected) show('s3');
+  } catch (e) { $('#err').textContent = e.message; $('#s1').classList.add('hide'); }
+})();
+async function sendCode() {
+  $('#err').textContent = ''; $('#b1').disabled = true;
+  try { await api(`/api/c/${tok}/code`, { phone: $('#phone').value }); show('s2'); $('#code').focus(); }
+  catch (e) { $('#err').textContent = e.message; }
+  $('#b1').disabled = false;
+}
+async function verify() {
+  $('#err').textContent = ''; $('#b2').disabled = true;
+  try {
+    const r = await api(`/api/c/${tok}/verify`, { code: $('#code').value, password: $('#pw').value || undefined });
+    if (r.needPassword) { $('#pwWrap').classList.remove('hide'); $('#pw').focus(); }
+    else if (r.ok) show('s3');
+  } catch (e) { $('#err').textContent = e.message; }
+  $('#b2').disabled = false;
+}
+</script>
+</body>
+</html>

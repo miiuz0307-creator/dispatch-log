@@ -1,0 +1,139 @@
+// התהליך: הודעה מוואטסאפ -> תיעוד בדרייבוט מהחשבון של הסדרן
+import { Rides, Dispatchers } from './db.js';
+import { openConversation, hasButton, buttonTexts } from './tg.js';
+import { parseRide, desiredPrice, botPriceIsSafe } from './parse.js';
+
+const FIX_TIMEOUT = Number(process.env.FIX_TIMEOUT_MIN || 10) * 60 * 1000;
+
+let notify = { react: async () => {}, reply: async () => null };
+export function setNotifier(n) { notify = n; }
+
+const queues = new Map();      // dispatcherId -> promise chain
+const waitingFix = new Map();  // rideId -> resolve(price)
+export const logs = [];        // יומן קצר לדף הניהול
+function log(rideId, line) {
+  const l = `${new Date().toLocaleTimeString('he-IL', { timeZone: 'Asia/Jerusalem' })} #${rideId} ${line}`;
+  logs.push(l); if (logs.length > 500) logs.shift();
+  console.log(l);
+}
+
+export function enqueue(rideId) {
+  const ride = Rides.byId(rideId);
+  const key = ride.dispatcher_id;
+  const prev = queues.get(key) || Promise.resolve();
+  const next = prev.then(() => runRide(rideId)).catch(() => {});
+  queues.set(key, next);
+  return next;
+}
+
+// תיקון מחיר שהגיע מהקבוצה ("לחייב 50")
+export function provideFix(rideId, price) {
+  const r = waitingFix.get(rideId);
+  if (r) { r(price); return true; }
+  return false;
+}
+
+const RE_CLOSE = /סגירת\s*(ה)?נסיעה/;
+const RE_PRICE_BTN = /המחיר/;
+const RE_DONE = /נשלח|נמכר|מזהה חיוב/;
+
+async function runRide(rideId) {
+  const ride = Rides.byId(rideId);
+  if (!ride || !['queued'].includes(ride.status)) return;
+  const d = Dispatchers.byId(ride.dispatcher_id);
+  const L = line => log(rideId, line);
+  Rides.update(rideId, { status: 'running', error: null });
+  await notify.react(ride, '⏳');
+
+  const p = parseRide(ride.raw);
+  try {
+    if (!d || !d.active) throw new Error('הסדרן חסום');
+    const conv = await openConversation(d, L);
+
+    // 1. פתיחת פרסום נסיעה
+    await conv.send('ן');
+    const e1 = await conv.waitFor(e => /לפרסום|הטקסט/.test(e.text), 'פתיחת נסיעה');
+    const rideNo = (e1.text.match(/(\d{6,})/) || [])[1] || null;
+    if (rideNo) Rides.update(rideId, { tg_ride_no: rideNo });
+
+    // 2. טקסט הנסיעה
+    await conv.send(p.rideText);
+    await conv.waitAny('אחרי טקסט הנסיעה');
+
+    // 3. טלפון לקוח
+    await conv.send(p.customerPhone);
+    const card = await conv.waitFor(e => hasButton(e, RE_CLOSE), 'כרטיס הנסיעה');
+
+    // 4. סגירת הנסיעה
+    await conv.click(card, t => RE_CLOSE.test(t), 'סגירת הנסיעה');
+    await conv.waitFor(e => /טלפון.*נהג|הנהג/.test(e.text), 'בקשת טלפון נהג');
+
+    // 5. טלפון נהג
+    await conv.send(p.driverPhone);
+    let pe = await conv.waitFor(e => /מחיר/.test(e.text) || RE_DONE.test(e.text), 'בדיקת מחיר');
+
+    if (!RE_DONE.test(pe.text) || /מה מחיר|לתיקון המחיר/.test(pe.text)) {
+      // 6. מחיר
+      const botPrice = Number((pe.text.match(/שזוהה\s*:?\s*(\d+)/) || [])[1]) || null;
+      let want = desiredPrice(p);
+      if (want == null && botPriceIsSafe(p, botPrice) && hasButton(pe, RE_PRICE_BTN)) want = botPrice;
+
+      if (want == null) {
+        // לא בטוחים במחיר — מבקשים מהסדרן
+        Rides.update(rideId, { status: 'awaiting_price' });
+        const msgId = await notify.reply(ride,
+          `⚠️ לא זוהה מחיר${botPrice ? ` (הבוט זיהה ${botPrice})` : ''}.\nהשב על ההודעה הזאת: *לחייב X*\n(תוך ${FIX_TIMEOUT / 60000} דקות)`);
+        if (msgId) Rides.update(rideId, { error_msg_id: msgId });
+        await notify.react(ride, '❓');
+        L(`מחכה לתיקון מחיר (הבוט זיהה ${botPrice})`);
+        want = await new Promise(resolve => {
+          waitingFix.set(rideId, resolve);
+          setTimeout(() => resolve(null), FIX_TIMEOUT);
+        });
+        waitingFix.delete(rideId);
+        if (want == null) throw new Error('לא התקבל מחיר בזמן — הנסיעה לא תועדה, יש להשלים ידנית בדרייבוט');
+        Rides.update(rideId, { status: 'running' });
+      }
+
+      if (botPrice === want && hasButton(pe, RE_PRICE_BTN)) {
+        await conv.click(pe, t => RE_PRICE_BTN.test(t), 'אישור מחיר');
+      } else {
+        await conv.send(String(want));
+        pe = await conv.waitFor(e => hasButton(e, RE_PRICE_BTN) || RE_DONE.test(e.text), 'עדכון מחיר');
+        if (!RE_DONE.test(pe.text) || hasButton(pe, RE_PRICE_BTN)) {
+          const ok = buttonTexts(pe).find(t => RE_PRICE_BTN.test(t) && t.includes(String(want)));
+          if (!ok) { const err = new Error(`הבוט לא קיבל את המחיר ${want}`); err.botText = pe.text; throw err; }
+          await conv.click(pe, t => t === ok, 'אישור מחיר');
+        }
+      }
+      Rides.update(rideId, { price: want });
+      pe = await conv.waitFor(e => RE_DONE.test(e.text), 'אישור תיעוד');
+    }
+
+    const chargeId = (pe.text.match(/מזהה חיוב\s*:?\s*(\d+)/) || [])[1] || null;
+    Rides.update(rideId, { status: 'done', charge_id: chargeId });
+    L(`✅ תועד${chargeId ? ` (חיוב ${chargeId})` : ''}`);
+    await notify.react(ride, '✅');
+  } catch (e) {
+    waitingFix.delete(rideId);
+    const detail = e.botText ? `\nהבוט כתב: ${e.botText.slice(0, 300)}` : '';
+    Rides.update(rideId, { status: 'failed', error: e.message + detail });
+    L(`❌ ${e.message}${detail.replace(/\n/g, ' ')}`);
+    await notify.react(ride, '❌');
+    const msgId = await notify.reply(ride, `❌ לא תועד: ${e.message}\nלתיקון: השב על ההודעה *לחייב X* או *שוב*`);
+    if (msgId) Rides.update(rideId, { error_msg_id: msgId });
+  }
+}
+
+// מקבל הודעת ריפליי מהקבוצה על נסיעה קיימת
+export function handleReply(ride, text) {
+  const m = text.match(/לחייב\s*:?\s*(\d{1,4})/);
+  if (ride.status === 'awaiting_price' && m) return provideFix(ride.id, Number(m[1]));
+  if (ride.status === 'failed' && (m || /^\s*שוב\s*$/.test(text))) {
+    const raw = m ? `${ride.raw.replace(/לחייב\s*:?\s*\d+/g, '')}\nלחייב ${m[1]}` : ride.raw;
+    Rides.update(ride.id, { status: 'queued', raw, error: null });
+    enqueue(ride.id);
+    return true;
+  }
+  return false;
+}

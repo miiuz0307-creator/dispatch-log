@@ -1,0 +1,220 @@
+// טלגרם: חיבור החשבונות של הסדרנים (userbot) ושיחה עם הדרייבוט
+import tgPkg from 'telegram';
+import sessionsPkg from 'telegram/sessions/index.js';
+import eventsPkg from 'telegram/events/index.js';
+import editedPkg from 'telegram/events/EditedMessage.js';
+import { Dispatchers } from './db.js';
+
+const { TelegramClient, Api } = tgPkg;
+const { StringSession } = sessionsPkg;
+const { NewMessage } = eventsPkg;
+const { EditedMessage } = editedPkg;
+
+const API_ID = Number(process.env.TG_API_ID || 0);
+const API_HASH = process.env.TG_API_HASH || '';
+export const BOT_USERNAME = process.env.DRIVEBOT_USERNAME || 'drivebot_qz4c6r_bot';
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+export const human = (min = 1200, max = 2600) => sleep(min + Math.random() * (max - min));
+
+function makeClient(session = '') {
+  if (!API_ID || !API_HASH) throw new Error('חסרים TG_API_ID / TG_API_HASH');
+  const c = new TelegramClient(new StringSession(session), API_ID, API_HASH, {
+    connectionRetries: 5,
+    deviceModel: 'Station 8080',
+    systemVersion: 'Server',
+    appVersion: '1.0',
+    langCode: 'he',
+  });
+  c.setLogLevel('error');
+  return c;
+}
+
+// ---------- התחברות ----------
+const pendingLogins = new Map(); // dispatcherId -> { client, phone, phoneCodeHash }
+
+function toIntl(p) {
+  let d = String(p).replace(/\D/g, '');
+  if (d.startsWith('0')) d = '972' + d.slice(1);
+  return '+' + d;
+}
+
+export async function loginSendCode(dispatcherId, phone) {
+  const old = pendingLogins.get(dispatcherId);
+  if (old) { try { await old.client.disconnect(); } catch {} }
+  const client = makeClient();
+  await client.connect();
+  const intl = toIntl(phone);
+  const r = await client.sendCode({ apiId: API_ID, apiHash: API_HASH }, intl);
+  pendingLogins.set(dispatcherId, { client, phone: intl, phoneCodeHash: r.phoneCodeHash });
+  return { viaApp: r.isCodeViaApp };
+}
+
+export async function loginVerify(dispatcherId, code, password) {
+  const p = pendingLogins.get(dispatcherId);
+  if (!p) throw new Error('יש לבקש קוד מחדש');
+  const { client } = p;
+  try {
+    if (!p.codeDone) {
+      try {
+        await client.invoke(new Api.auth.SignIn({
+          phoneNumber: p.phone, phoneCodeHash: p.phoneCodeHash, phoneCode: String(code).replace(/\D/g, ''),
+        }));
+        p.codeDone = true;
+      } catch (e) {
+        if (e.errorMessage === 'SESSION_PASSWORD_NEEDED') {
+          p.codeDone = true;
+          if (!password) return { needPassword: true };
+        } else throw e;
+      }
+    }
+    if (password && !(await client.isUserAuthorized())) {
+      await client.signInWithPassword({ apiId: API_ID, apiHash: API_HASH }, {
+        password: async () => password,
+        onError: async e => { throw e; },
+      });
+    }
+    if (!(await client.isUserAuthorized())) return { needPassword: true };
+    const me = await client.getMe();
+    const session = client.session.save();
+    Dispatchers.update(dispatcherId, {
+      tg_session: session,
+      tg_phone: p.phone,
+      tg_name: [me.firstName, me.lastName].filter(Boolean).join(' ') + (me.username ? ` @${me.username}` : ''),
+    });
+    pendingLogins.delete(dispatcherId);
+    await client.disconnect();
+    dropClient(dispatcherId);
+    return { ok: true, name: me.firstName };
+  } catch (e) {
+    const msg = e.errorMessage || e.message;
+    if (msg === 'PHONE_CODE_INVALID') throw new Error('קוד שגוי');
+    if (msg === 'PHONE_CODE_EXPIRED') throw new Error('הקוד פג תוקף — בקש קוד חדש');
+    if (msg === 'PASSWORD_HASH_INVALID') throw new Error('סיסמה שגויה');
+    throw new Error(msg);
+  }
+}
+
+// ---------- לקוחות פעילים ----------
+const clients = new Map(); // dispatcherId -> { client, bot, events: [], seq }
+
+export function dropClient(id) {
+  const c = clients.get(id);
+  if (c) { clients.delete(id); c.client.disconnect().catch(() => {}); }
+}
+
+export async function logout(id) {
+  const d = Dispatchers.byId(id);
+  dropClient(id);
+  if (d?.tg_session) {
+    try {
+      const c = makeClient(d.tg_session);
+      await c.connect();
+      await c.invoke(new Api.auth.LogOut());
+      await c.disconnect();
+    } catch {}
+  }
+  Dispatchers.update(id, { tg_session: null, tg_name: null });
+}
+
+async function getConv(d) {
+  let c = clients.get(d.id);
+  if (c && c.client.connected) return c;
+  if (!d.tg_session) throw new Error('הטלגרם של הסדרן לא מחובר');
+  const client = makeClient(d.tg_session);
+  await client.connect();
+  if (!(await client.isUserAuthorized())) {
+    Dispatchers.update(d.id, { tg_session: null, tg_name: null });
+    throw new Error('החיבור לטלגרם של הסדרן נותק — צריך להתחבר מחדש');
+  }
+  const bot = await client.getEntity(BOT_USERNAME);
+  c = { client, bot, events: [], seq: 0 };
+  const push = kind => ev => {
+    const m = ev.message;
+    if (!m || m.out) return;
+    c.events.push({ seq: ++c.seq, kind, msg: m, text: m.message || '' });
+    if (c.events.length > 200) c.events.shift();
+  };
+  client.addEventHandler(push('new'), new NewMessage({ chats: [bot.id] }));
+  client.addEventHandler(push('edit'), new EditedMessage({ chats: [bot.id] }));
+  clients.set(d.id, c);
+  return c;
+}
+
+// ---------- שיחה עם הבוט ----------
+function buttonsOf(msg) {
+  const rows = msg?.replyMarkup?.rows || [];
+  return rows.flatMap(r => r.buttons || []);
+}
+
+class Conversation {
+  constructor(c, log) { this.c = c; this.cursor = c.seq; this.log = log; this.lastText = ''; }
+
+  async send(text) {
+    await human();
+    this.cursor = this.c.seq;
+    await this.c.client.sendMessage(this.c.bot, { message: String(text) });
+    this.log?.(`→ ${text}`);
+  }
+
+  // מחכה להודעה/עריכה מהבוט שעונה על התנאי
+  async waitFor(pred, label, timeout = 30000) {
+    const start = Date.now();
+    while (Date.now() - start < timeout) {
+      const ev = this.c.events.find(e => e.seq > this.cursor && pred(e));
+      if (ev) {
+        this.cursor = ev.seq;
+        this.lastText = ev.text;
+        this.log?.(`← ${ev.text.slice(0, 200).replace(/\n/g, ' / ')}`);
+        await sleep(400);
+        // אם הבוט ערך את ההודעה מיד אחרי — ניקח את הגרסה האחרונה
+        return this.latest(ev);
+      }
+      await sleep(250);
+    }
+    const last = this.c.events[this.c.events.length - 1];
+    const err = new Error(`הבוט לא ענה בשלב: ${label}`);
+    err.botText = last?.text || '';
+    throw err;
+  }
+
+  latest(ev) {
+    const newer = this.c.events.filter(e => e.msg.id === ev.msg.id && e.seq >= ev.seq);
+    return newer[newer.length - 1] || ev;
+  }
+
+  // כל הודעה חדשה מהבוט
+  async waitAny(label, timeout) { return this.waitFor(() => true, label, timeout); }
+
+  async click(ev, match, label) {
+    await human();
+    const btn = buttonsOf(ev.msg).find(b => match(b.text || ''));
+    if (!btn) {
+      const err = new Error(`לא נמצא כפתור: ${label}`);
+      err.botText = ev.text + '\n[כפתורים: ' + buttonsOf(ev.msg).map(b => b.text).join(' | ') + ']';
+      throw err;
+    }
+    this.cursor = this.c.seq;
+    if (btn.className === 'KeyboardButtonCallback') {
+      try {
+        await this.c.client.invoke(new Api.messages.GetBotCallbackAnswer({
+          peer: this.c.bot, msgId: ev.msg.id, data: btn.data,
+        }));
+      } catch (e) {
+        // לפעמים הבוט לא מחזיר תשובה לכפתור — זה בסדר, ההמשך מגיע כהודעה/עריכה
+        if (!/BOT_RESPONSE_TIMEOUT|timeout/i.test(e.errorMessage || e.message)) throw e;
+      }
+    } else {
+      await this.c.client.sendMessage(this.c.bot, { message: btn.text });
+    }
+    this.log?.(`☑ ${btn.text}`);
+  }
+}
+
+export const hasButton = (ev, re) => buttonsOf(ev.msg).some(b => re.test(b.text || ''));
+export const buttonTexts = ev => buttonsOf(ev.msg).map(b => b.text);
+
+export async function openConversation(d, log) {
+  const c = await getConv(d);
+  return new Conversation(c, log);
+}
