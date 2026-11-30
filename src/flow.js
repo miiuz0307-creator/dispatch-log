@@ -55,6 +55,9 @@ async function runRide(rideId) {
     if (last && hasButton(last, /^\s*ביטול\s*$/)) {
       await conv.click(last, t => /^\s*ביטול\s*$/.test(t), 'ביטול פעולה פתוחה');
       await conv.waitAny('ביטול', 8000).catch(() => {});
+    } else if (last && /לביטול שלח:?\s*ביטול/.test(last.text)) {
+      await conv.send('ביטול');
+      await conv.waitAny('ביטול', 8000).catch(() => {});
     }
 
     // 1. פתיחת פרסום נסיעה

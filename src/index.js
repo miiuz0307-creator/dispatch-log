@@ -18,9 +18,3 @@ for (const r of Rides.pendingOnStart()) {
 
 process.on('unhandledRejection', e => console.error('unhandled', e));
 
-// אבחון חיבורי טלגרם בהפעלה
-import { Dispatchers } from './db.js';
-import { diagnose } from './tg.js';
-setTimeout(async () => {
-  for (const d of Dispatchers.all().filter(x => x.tg_session)) await diagnose(d);
-}, 8000);
