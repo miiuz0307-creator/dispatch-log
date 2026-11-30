@@ -51,7 +51,7 @@ async function runRide(rideId) {
     const conv = await openConversation(d, L);
 
     // 1. פתיחת פרסום נסיעה
-    await conv.send('ן');
+    await conv.send('נ');
     const e1 = await conv.waitFor(e => /לפרסום|הטקסט/.test(e.text), 'פתיחת נסיעה');
     const rideNo = (e1.text.match(/(\d{6,})/) || [])[1] || null;
     if (rideNo) Rides.update(rideId, { tg_ride_no: rideNo });
