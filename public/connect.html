@@ -29,13 +29,15 @@
   </div>
 
   <div id="s2" class="hide">
-    <p>נשלח אליך קוד <b>בתוך אפליקציית הטלגרם</b> (הודעה מ-Telegram). הקלד אותו כאן:</p>
+    <p id="where"></p>
+    <p style="font-size:13px">מספר: <b id="phoneShow" dir="ltr"></b> · <a href="#" onclick="show('s1');return false">לא המספר הנכון?</a></p>
     <input id="code" inputmode="numeric" autocomplete="one-time-code" placeholder="12345">
     <div id="pwWrap" class="hide">
       <p>לחשבון שלך יש סיסמה (אימות דו-שלבי). הקלד אותה:</p>
       <input id="pw" type="password">
     </div>
     <button id="b2" onclick="verify()">אישור</button>
+    <button id="b3" onclick="resend()" style="background:#fff;color:#2b5cd6;border:1px solid #2b5cd6">לא הגיע? שלח בדרך אחרת</button>
   </div>
 
   <div id="s3" class="hide">
@@ -63,9 +65,28 @@ const api = async (u, body) => {
 })();
 async function sendCode() {
   $('#err').textContent = ''; $('#b1').disabled = true;
-  try { await api(`/api/c/${tok}/code`, { phone: $('#phone').value }); show('s2'); $('#code').focus(); }
+  try { const r = await api(`/api/c/${tok}/code`, { phone: $('#phone').value }); showWhere(r); show('s2'); $('#code').focus(); }
   catch (e) { $('#err').textContent = e.message; }
   $('#b1').disabled = false;
+}
+const WHERE = {
+  app: 'הקוד נשלח <b>בתוך אפליקציית הטלגרם</b> — בצ׳אט בשם <b>Telegram</b> (עם וי כחול). אם יש לך כמה חשבונות טלגרם, בדוק בחשבון של המספר הזה.',
+  sms: 'הקוד נשלח ב<b>SMS</b> למספר.',
+  email: 'הקוד נשלח ל<b>מייל</b> שמחובר לחשבון הטלגרם שלך.',
+  call: 'תקבל <b>שיחה</b> עם הקוד.',
+  setup_email: 'טלגרם דורש להגדיר מייל לחשבון. היכנס לטלגרם ← הגדרות ← פרטיות ואבטחה ← מייל התחברות, ונסה שוב.',
+  other: 'הקוד נשלח. בדוק בטלגרם, SMS או מייל.',
+};
+function showWhere(r) {
+  $('#where').innerHTML = (WHERE[r.where] || WHERE.other) + ' הקלד אותו כאן:';
+  $('#phoneShow').textContent = $('#phone').value;
+  $('#b3').classList.toggle('hide', !r.canResend);
+}
+async function resend() {
+  $('#err').textContent = ''; $('#b3').disabled = true;
+  try { showWhere(await api(`/api/c/${tok}/resend`, {})); }
+  catch (e) { $('#err').textContent = e.message; }
+  $('#b3').disabled = false;
 }
 async function verify() {
   $('#err').textContent = ''; $('#b2').disabled = true;

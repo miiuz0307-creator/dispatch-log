@@ -4,7 +4,7 @@ import path from 'node:path';
 import QRCode from 'qrcode';
 import { Dispatchers, Rides, getSetting, setSetting } from './db.js';
 import { wa, requestPairing, logoutWa, listGroups } from './wa.js';
-import { loginSendCode, loginVerify, logout } from './tg.js';
+import { loginSendCode, loginResend, loginVerify, logout } from './tg.js';
 import { logs, enqueue } from './flow.js';
 
 const PASSWORD = process.env.ADMIN_PASSWORD || 'admin8080';
@@ -92,6 +92,11 @@ export function startServer() {
     const d = byTok(req, res); if (!d) return;
     try { res.json(await loginSendCode(d.id, req.body.phone || d.wa_phone)); }
     catch (e) { res.status(400).json({ error: e.errorMessage === 'PHONE_NUMBER_INVALID' ? 'מספר טלפון לא תקין' : (e.errorMessage || e.message) }); }
+  });
+  app.post('/api/c/:token/resend', async (req, res) => {
+    const d = byTok(req, res); if (!d) return;
+    try { res.json(await loginResend(d.id)); }
+    catch (e) { res.status(400).json({ error: e.errorMessage === 'SEND_CODE_UNAVAILABLE' ? 'אין עוד דרך לשלוח קוד — נסה שוב בעוד כמה דקות' : (e.errorMessage || e.message) }); }
   });
   app.post('/api/c/:token/verify', async (req, res) => {
     const d = byTok(req, res); if (!d) return;

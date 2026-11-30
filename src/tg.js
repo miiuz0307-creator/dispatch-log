@@ -45,9 +45,32 @@ export async function loginSendCode(dispatcherId, phone) {
   const client = makeClient();
   await client.connect();
   const intl = toIntl(phone);
-  const r = await client.sendCode({ apiId: API_ID, apiHash: API_HASH }, intl);
+  const r = await client.invoke(new Api.auth.SendCode({
+    phoneNumber: intl, apiId: API_ID, apiHash: API_HASH, settings: new Api.CodeSettings({}),
+  }));
+  if (r.className === 'auth.SentCodeSuccess') throw new Error('נסה שוב');
   pendingLogins.set(dispatcherId, { client, phone: intl, phoneCodeHash: r.phoneCodeHash });
-  return { viaApp: r.isCodeViaApp };
+  console.log('tg sendCode', dispatcherId, intl.slice(0, 6) + '…', r.type?.className, r.nextType?.className);
+  return { where: codeWhere(r.type), canResend: !!r.nextType };
+}
+
+function codeWhere(t) {
+  const c = t?.className || '';
+  if (c.includes('App')) return 'app';
+  if (c.includes('Email')) return 'email';
+  if (c.includes('Call') || c.includes('FlashCall') || c.includes('MissedCall')) return 'call';
+  if (c.includes('Sms') || c.includes('FirebaseSms') || c.includes('Fragment')) return 'sms';
+  if (c.includes('SetUpEmail')) return 'setup_email';
+  return 'other';
+}
+
+export async function loginResend(dispatcherId) {
+  const p = pendingLogins.get(dispatcherId);
+  if (!p) throw new Error('יש לבקש קוד מחדש');
+  const r = await p.client.invoke(new Api.auth.ResendCode({ phoneNumber: p.phone, phoneCodeHash: p.phoneCodeHash }));
+  p.phoneCodeHash = r.phoneCodeHash;
+  console.log('tg resend', dispatcherId, r.type?.className);
+  return { where: codeWhere(r.type), canResend: !!r.nextType };
 }
 
 export async function loginVerify(dispatcherId, code, password) {
