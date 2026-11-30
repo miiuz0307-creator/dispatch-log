@@ -4,7 +4,7 @@ import pino from 'pino';
 import path from 'node:path';
 import fs from 'node:fs';
 import { DATA_DIR, Dispatchers, Rides, getSetting } from './db.js';
-import { parseRide } from './parse.js';
+import { parseRide, splitRides } from './parse.js';
 import { enqueue, handleReply, setNotifier } from './flow.js';
 
 const AUTH_DIR = path.join(DATA_DIR, 'wa-auth');
@@ -120,6 +120,9 @@ async function onMessage(sock, m) {
     }
   }
 
+  const parts = splitRides(text);
+  if (parts.length > 1) return onBatch(sock, m, phone, parts);
+
   const p = parseRide(text);
   if (p.error === 'no_phones') return; // שיחה רגילה — מתעלמים
 
@@ -145,6 +148,44 @@ async function onMessage(sock, m) {
 
   const r = Rides.create({ ...base, dispatcher_id: d.id, status: 'queued', error: null });
   if (r.changes) enqueue(r.lastInsertRowid);
+}
+
+const MAX_BATCH = Number(process.env.MAX_BATCH || 150);
+
+// רשימה של כמה נסיעות בהודעה אחת — רצות אחת אחרי השנייה
+async function onBatch(sock, m, phone, parts) {
+  const d = phone ? Dispatchers.byWa(phone) : null;
+  if (!d) { await react(m.key, '❌'); return sendText('❌ המספר שלך לא רשום כסדרן במערכת', m); }
+  if (!d.active) { await react(m.key, '❌'); return sendText('❌ אין לך הרשאה לתעד נסיעות', m); }
+  if (!d.tg_session) {
+    await react(m.key, '❌');
+    await sendText('❌ הטלגרם שלך עוד לא מחובר למערכת. שלחתי לך קישור בפרטי', m);
+    if (PUBLIC_URL) await sock.sendMessage(`${d.wa_phone}@s.whatsapp.net`, { text: `שלום ${d.name},\nלחיבור הטלגרם שלך לתיעוד נסיעות:\n${PUBLIC_URL}/c/${d.token}` }).catch(() => {});
+    return;
+  }
+  if (parts.length > MAX_BATCH) { await react(m.key, '❌'); return sendText(`❌ יותר מדי נסיעות בהודעה אחת (${parts.length}). מקסימום ${MAX_BATCH}.`, m); }
+
+  const bad = [];
+  const ids = [];
+  parts.forEach((raw, i) => {
+    const p = parseRide(raw);
+    const row = { wa_msg_id: `${m.key.id}#${i + 1}`, wa_key: JSON.stringify(m.key), sender_phone: phone, raw,
+      ride_text: p.rideText, customer_phone: p.customerPhone, driver_phone: p.driverPhone, price: null,
+      dispatcher_id: d.id, batch_id: m.key.id, batch_idx: i + 1 };
+    if (p.error) {
+      const why = { missing_phone: 'חסר טלפון', missing_text: 'חסר טקסט', no_phones: 'אין טלפונים' }[p.error] || p.error;
+      Rides.create({ ...row, status: 'rejected', error: why });
+      bad.push(`${i + 1}. ${(p.rideText || raw).split('\n')[0].slice(0, 40)} — ${why}`);
+    } else {
+      const r = Rides.create({ ...row, status: 'queued', error: null });
+      if (r.changes) ids.push(r.lastInsertRowid);
+    }
+  });
+  await react(m.key, '⏳');
+  const mins = Math.max(1, Math.round(ids.length * 25 / 60));
+  await sendText(`📋 התקבלו ${parts.length} נסיעות. מתעד ${ids.length} אחת אחרי השנייה (בערך ${mins} דק׳).` +
+    (bad.length ? `\n\n⚠️ לא ייכנסו:\n${bad.join('\n')}` : ''), m);
+  ids.forEach(id => enqueue(id));
 }
 
 async function react(key, emoji) {

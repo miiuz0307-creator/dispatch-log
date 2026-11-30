@@ -1,7 +1,7 @@
 // פענוח הודעת נסיעה מקבוצת "מי קיבל"
 // מבנה: שורות טקסט (מסלול/מחיר/כתובת), טלפון לקוח (הראשון), טלפון נהג (האחרון), ואופציונלי "לחייב 50"
 
-const PHONE_RE = /(?:\+?972[\s-]*|0)(?:\d[\s-]*){8,9}\d?/g;
+const PHONE_RE = /(?:\+?972[\s-]?|(?<!\d)0)(?:[57]\d(?:[\s-]?\d){7}|[2-489](?:[\s-]?\d){7})(?!\d)/g;
 
 export function normalizePhone(raw) {
   let d = String(raw).replace(/\D/g, '');
@@ -81,4 +81,26 @@ export function botPriceIsSafe(p, botPrice) {
   if (botPrice == null) return false;
   const uniq = [...new Set(p.numbers)];
   return uniq.length === 1 && uniq[0] === botPrice;
+}
+
+// פיצול הודעה עם כמה נסיעות: כל נסיעה = שורות טקסט, טלפון לקוח, טלפון נהג (ואופציונלי "לחייב X").
+// נסיעה חדשה מתחילה בשורת טקסט שמגיעה אחרי שכבר נאספו 2 טלפונים.
+export function splitRides(raw) {
+  const lines = String(raw || '').replace(/‏|‎/g, '').split(/\r?\n/);
+  const rides = [];
+  let cur = [], phones = 0;
+  const flush = () => { if (cur.some(l => l.trim())) rides.push(cur.join('\n').trim()); cur = []; phones = 0; };
+  for (const line of lines) {
+    const t = line.trim();
+    if (!t) { cur.push(line); continue; }
+    const n = (t.match(PHONE_RE) || []).map(normalizePhone).filter(isValidIsraeliPhone).length;
+    const isCharge = parseChargeOverride(t) !== null;
+    const textOnly = n === 0 && !isCharge && !/^[-–—_=*.•\s]+$/.test(t);
+    if (textOnly && phones >= 2) flush();
+    if (/^[-–—_=*.•\s]+$/.test(t)) { if (phones >= 2) flush(); continue; } // קו מפריד
+    cur.push(line);
+    phones += n;
+  }
+  flush();
+  return rides;
 }

@@ -42,6 +42,8 @@ CREATE TABLE IF NOT EXISTS rides (
 );
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 `);
+try { db.exec('ALTER TABLE rides ADD COLUMN batch_id TEXT'); } catch {}
+try { db.exec('ALTER TABLE rides ADD COLUMN batch_idx INTEGER'); } catch {}
 
 export const newToken = () => crypto.randomBytes(9).toString('base64url');
 
@@ -75,8 +77,9 @@ export const Dispatchers = {
 };
 
 export const Rides = {
-  create: r => db.prepare(`INSERT OR IGNORE INTO rides(wa_msg_id,wa_key,dispatcher_id,sender_phone,raw,ride_text,customer_phone,driver_phone,price,status,error)
-    VALUES(@wa_msg_id,@wa_key,@dispatcher_id,@sender_phone,@raw,@ride_text,@customer_phone,@driver_phone,@price,@status,@error)`).run(r),
+  create: r => db.prepare(`INSERT OR IGNORE INTO rides(wa_msg_id,wa_key,dispatcher_id,sender_phone,raw,ride_text,customer_phone,driver_phone,price,status,error,batch_id,batch_idx)
+    VALUES(@wa_msg_id,@wa_key,@dispatcher_id,@sender_phone,@raw,@ride_text,@customer_phone,@driver_phone,@price,@status,@error,@batch_id,@batch_idx)`).run({ batch_id: null, batch_idx: null, ...r }),
+  batch: id => db.prepare('SELECT * FROM rides WHERE batch_id=? ORDER BY batch_idx').all(id),
   byWaMsg: id => db.prepare('SELECT * FROM rides WHERE wa_msg_id=?').get(id),
   byErrorMsg: id => db.prepare('SELECT * FROM rides WHERE error_msg_id=?').get(id),
   byId: id => db.prepare('SELECT * FROM rides WHERE id=?').get(id),

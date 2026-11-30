@@ -44,3 +44,25 @@ t('טלפונים באותה שורה עם הטקסט', () => {
   assert.equal(p.rideText, 'בב ים 220ש');
   assert.equal(p.customerPhone, '0504107826');
 });
+
+import { splitRides } from '../src/parse.js';
+t('פיצול רשימה של כמה נסיעות', () => {
+  const r = splitRides(`בב ים 220ש ללא פון
+דסלר
+0504107826
+
+0532306885
+
+ירושלים בב 250ש
+0501111111
+0522222222
+לחייב 40
+אשדוד תא 180₪
+0503333333 0524444444`);
+  assert.equal(r.length, 3);
+  assert.equal(parseRide(r[0]).driverPhone, '0532306885');
+  assert.equal(desiredPrice(parseRide(r[1])), 40);
+  assert.equal(parseRide(r[2]).customerPhone, '0503333333');
+});
+t('נסיעה אחת — לא מתפצלת', () => assert.equal(splitRides('בב ים 220ש ללא פון\nדסלר\n0504107826\n\n0532306885').length, 1));
+t('קו מפריד', () => assert.equal(splitRides('א ב 100ש\n0501234567\n0527654321\n-----\nג ד 200ש\n0501234568\n0527654322').length, 2));

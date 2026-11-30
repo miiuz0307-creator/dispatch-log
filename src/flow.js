@@ -1,6 +1,6 @@
 // התהליך: הודעה מוואטסאפ -> תיעוד בדרייבוט מהחשבון של הסדרן
-import { Rides, Dispatchers } from './db.js';
-import { openConversation, hasButton, buttonTexts, diagnose } from './tg.js';
+import { Rides, Dispatchers, getSetting, setSetting } from './db.js';
+import { openConversation, hasButton, buttonTexts, diagnose, human } from './tg.js';
 import { parseRide, desiredPrice, botPriceIsSafe } from './parse.js';
 
 const FIX_TIMEOUT = Number(process.env.FIX_TIMEOUT_MIN || 10) * 60 * 1000;
@@ -37,13 +37,34 @@ const RE_CLOSE = /סגירת\s*(ה)?נסיעה/;
 const RE_PRICE_BTN = /המחיר/;
 const RE_DONE = /נשלח|נמכר|מזהה חיוב/;
 
+async function checkBatch(batchId) {
+  if (!batchId || getSetting('batch_done:' + batchId)) return;
+  const rows = Rides.batch(batchId);
+  if (rows.some(r => ['queued', 'running', 'awaiting_price'].includes(r.status))) return;
+  setSetting('batch_done:' + batchId, '1');
+  const done = rows.filter(r => r.status === 'done').length;
+  const failed = rows.filter(r => r.status !== 'done');
+  await notify.react(rows[0], failed.length ? '⚠️' : '✅');
+  await notify.reply(rows[0], `🏁 סיום הרשימה: ${done} מתוך ${rows.length} תועדו.` +
+    (failed.length ? `\n❌ לא תועדו: ${failed.map(r => r.batch_idx).join(', ')} — לתיקון השב על הודעת השגיאה של כל אחת (*לחייב X* או *שוב*)` : ''));
+}
+
 async function runRide(rideId) {
+  try { await runRideInner(rideId); }
+  finally { const r = Rides.byId(rideId); if (r?.batch_id) await checkBatch(r.batch_id).catch(() => {}); }
+}
+
+async function runRideInner(rideId) {
   const ride = Rides.byId(rideId);
   if (!ride || !['queued'].includes(ride.status)) return;
   const d = Dispatchers.byId(ride.dispatcher_id);
   const L = line => log(rideId, line);
   Rides.update(rideId, { status: 'running', error: null });
-  await notify.react(ride, '⏳');
+  const inBatch = !!ride.batch_id;
+  const tag = inBatch ? `נסיעה ${ride.batch_idx} (${(ride.ride_text || '').split('\n')[0].slice(0, 35)}): ` : '';
+  const react = (r, e) => inBatch ? null : notify.react(r, e);
+  if (inBatch) await human(2000, 4000);
+  await react(ride, '⏳');
 
   const p = parseRide(ride.raw);
   try {
@@ -92,9 +113,9 @@ async function runRide(rideId) {
         // לא בטוחים במחיר — מבקשים מהסדרן
         Rides.update(rideId, { status: 'awaiting_price' });
         const msgId = await notify.reply(ride,
-          `⚠️ לא זוהה מחיר${botPrice ? ` (הבוט זיהה ${botPrice})` : ''}.\nהשב על ההודעה הזאת: *לחייב X*\n(תוך ${FIX_TIMEOUT / 60000} דקות)`);
+          `${tag}⚠️ לא זוהה מחיר${botPrice ? ` (הבוט זיהה ${botPrice})` : ''}.\nהשב על ההודעה הזאת: *לחייב X*\n(תוך ${FIX_TIMEOUT / 60000} דקות)`);
         if (msgId) Rides.update(rideId, { error_msg_id: msgId });
-        await notify.react(ride, '❓');
+        await react(ride, '❓');
         L(`מחכה לתיקון מחיר (הבוט זיהה ${botPrice})`);
         want = await new Promise(resolve => {
           waitingFix.set(rideId, resolve);
@@ -123,7 +144,8 @@ async function runRide(rideId) {
     const chargeId = (pe.text.match(/מזהה חיוב\s*:?\s*(\d+)/) || [])[1] || null;
     Rides.update(rideId, { status: 'done', charge_id: chargeId });
     L(`✅ תועד${chargeId ? ` (חיוב ${chargeId})` : ''}`);
-    await notify.react(ride, '✅');
+    await react(ride, '✅');
+    if (inBatch && getSetting('batch_done:' + ride.batch_id)) await notify.reply(ride, `✅ ${tag}תועדה`);
   } catch (e) {
     waitingFix.delete(rideId);
     const raw = e.errorMessage || e.message || '';
@@ -134,8 +156,8 @@ async function runRide(rideId) {
     const detail = e.botText ? `\nהבוט כתב: ${e.botText.slice(0, 300)}` : '';
     Rides.update(rideId, { status: 'failed', error: e.message + detail });
     L(`❌ ${e.message}${detail.replace(/\n/g, ' ')}`);
-    await notify.react(ride, '❌');
-    const msgId = await notify.reply(ride, `❌ לא תועד: ${e.message}\nלתיקון: השב על ההודעה *לחייב X* או *שוב*`);
+    await react(ride, '❌');
+    const msgId = await notify.reply(ride, `❌ ${tag}לא תועד: ${e.message}\nלתיקון: השב על ההודעה *לחייב X* או *שוב*`);
     if (msgId) Rides.update(rideId, { error_msg_id: msgId });
   }
 }
