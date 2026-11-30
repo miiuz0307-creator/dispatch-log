@@ -50,6 +50,13 @@ async function runRide(rideId) {
     if (!d || !d.active) throw new Error('הסדרן חסום');
     const conv = await openConversation(d, L);
 
+    // 0. אם נשארה בבוט פעולה פתוחה (מחכה לטקסט וכו') — מבטלים אותה קודם
+    const last = await conv.lastBotMessage();
+    if (last && hasButton(last, /^\s*ביטול\s*$/)) {
+      await conv.click(last, t => /^\s*ביטול\s*$/.test(t), 'ביטול פעולה פתוחה');
+      await conv.waitAny('ביטול', 8000).catch(() => {});
+    }
+
     // 1. פתיחת פרסום נסיעה
     await conv.send('נ');
     const e1 = await conv.waitFor(e => /לפרסום|הטקסט/.test(e.text), 'פתיחת נסיעה');

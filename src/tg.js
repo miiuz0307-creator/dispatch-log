@@ -212,6 +212,12 @@ class Conversation {
     throw err;
   }
 
+  async lastBotMessage() {
+    const msgs = await this.c.client.getMessages(this.c.bot, { limit: 1 });
+    const m = msgs[0];
+    return m && !m.out ? { msg: m, text: m.message || '' } : null;
+  }
+
   latest(ev) {
     const newer = this.c.events.filter(e => e.msg.id === ev.msg.id && e.seq >= ev.seq);
     return newer[newer.length - 1] || ev;
