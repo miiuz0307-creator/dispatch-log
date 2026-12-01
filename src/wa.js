@@ -1,5 +1,5 @@
 // וואטסאפ: הבוט שיושב בקבוצת "מי קיבל"
-import makeWASocket, { useMultiFileAuthState, fetchLatestBaileysVersion, DisconnectReason, Browsers } from '@whiskeysockets/baileys';
+import makeWASocket, { useMultiFileAuthState, fetchLatestBaileysVersion, fetchLatestWaWebVersion, DisconnectReason, Browsers } from '@whiskeysockets/baileys';
 import pino from 'pino';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -41,7 +41,9 @@ export async function startWa() {
   try {
     fs.mkdirSync(AUTH_DIR, { recursive: true });
     const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
-    const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: undefined }));
+    // live WhatsApp Web version first – WhatsApp rejects old versions with 405
+    const web = await fetchLatestWaWebVersion({}).catch(() => null);
+    const { version } = web?.isLatest ? web : await fetchLatestBaileysVersion().catch(() => ({ version: undefined }));
     const sock = makeWASocket({
       version, auth: state, logger: pino({ level: 'silent' }),
       browser: Browsers.ubuntu('Chrome'), markOnlineOnConnect: false, syncFullHistory: false,
