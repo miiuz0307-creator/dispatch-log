@@ -294,6 +294,15 @@ export async function diagnose(d) {
   return out;
 }
 
+export async function checkDispatcher(d) {
+  dropClient(d.id);
+  const fresh = Dispatchers.byId(d.id);
+  const c = await getConv(fresh);
+  const hist = await c.client.getMessages(c.bot, { limit: 1 });
+  const me = await c.client.getMe();
+  return { tg: [me.firstName, me.lastName].filter(Boolean).join(' '), bot: c.bot.username, history: hist.length };
+}
+
 export const hasButton = (ev, re) => buttonsOf(ev.msg).some(b => re.test(b.text || ''));
 export const buttonTexts = ev => buttonsOf(ev.msg).map(b => b.text);
 

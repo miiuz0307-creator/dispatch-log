@@ -27,3 +27,13 @@ process.on('SIGTERM', async () => {
   await drain();
   process.exit(0);
 });
+
+// בדיקת מצב לכל סדרן מחובר: איזה דרייבוט, והאם יש לו היסטוריה איתו
+import { checkDispatcher } from './tg.js';
+import { Dispatchers as D2 } from './db.js';
+setTimeout(async () => {
+  for (const d of D2.all().filter(x => x.tg_session)) {
+    const r = await checkDispatcher(d).catch(e => ({ err: e.message }));
+    console.log('STATUS', d.id, d.name, JSON.stringify(r));
+  }
+}, 10000);
