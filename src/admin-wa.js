@@ -24,6 +24,7 @@ const HELP = `🛠️ *ניהול מי קיבל*
 ✅ *שחרר 0501234567* — ביטול חסימה
 🤖 *בוט 0501234567 drivebot_xxx_bot* — קביעת דרייבוט
 
+📨 *שלח 0501234567 טקסט* — הודעה מהמספר של הבוט
 🗑️ *מחיקה דלוק* / *מחיקה כבוי* — מחיקת הודעות אחרי תיעוד
 ➕ *שורה קיבל מיאיר* / *שורה כבוי* — שורה מתחת לכל נסיעה
 
@@ -136,6 +137,13 @@ export async function handleAdmin(text, reply, waState, sendTo) {
     const b = !bot || bot === 'אוטומטי' ? null : bot.replace(/^@/, '');
     Dispatchers.update(d.id, { tg_bot: b }); dropClient(d.id);
     return reply(`🤖 ${d.name}: ${b ? '@' + b : 'זיהוי אוטומטי'}`);
+  }
+
+  if (cmd === 'שלח') {
+    const m = arg.match(/^([+\d\s-]{9,}?)\s+([\s\S]+)$/);
+    if (!m) return reply('כתוב: *שלח 0501234567 טקסט ההודעה*');
+    const ok = await sendTo(waIntl(m[1]), m[2]);
+    return reply(ok ? `📨 נשלח ל-${local(waIntl(m[1]))}` : 'לא הצלחתי לשלוח.');
   }
 
   if (cmd === 'מחיקה') {

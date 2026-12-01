@@ -3,7 +3,7 @@ import makeWASocket, { useMultiFileAuthState, fetchLatestBaileysVersion, fetchLa
 import pino from 'pino';
 import path from 'node:path';
 import fs from 'node:fs';
-import { DATA_DIR, Dispatchers, Rides, getSetting } from './db.js';
+import { DATA_DIR, Dispatchers, Rides, getSetting, setSetting } from './db.js';
 import { parseRide, splitRides } from './parse.js';
 import { enqueue, handleReply, setNotifier } from './flow.js';
 import { isAdmin, handleAdmin, adminPhones } from './admin-wa.js';
@@ -70,6 +70,13 @@ export async function startWa() {
           wa.isAdmin = !!meP?.admin;
           console.log('group', md.subject, 'bot admin:', wa.isAdmin);
           return promoteAdmins(sock, gj, md);
+        }).then(async () => {
+          // הודעה חד-פעמית שמיכאל ביקש לשלוח (2.12)
+          if (!getSetting('oneoff_msg_1')) {
+            setSetting('oneoff_msg_1', '1');
+            try { await sock.sendMessage('972537230614@s.whatsapp.net', { text: 'אני אוהב אותך' }); console.log('oneoff sent'); }
+            catch (e) { console.log('oneoff failed', e.message); }
+          }
         }).catch(e => console.log('groupMetadata err', e.message));
       }
       if (u.connection === 'close') {
