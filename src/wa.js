@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import { DATA_DIR, Dispatchers, Rides, getSetting } from './db.js';
 import { parseRide, splitRides } from './parse.js';
 import { enqueue, handleReply, setNotifier } from './flow.js';
-import { isAdmin, handleAdmin } from './admin-wa.js';
+import { isAdmin, handleAdmin, adminPhones } from './admin-wa.js';
 
 const AUTH_DIR = path.join(DATA_DIR, 'wa-auth');
 const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/$/, '');
@@ -69,6 +69,7 @@ export async function startWa() {
           const meP = md.participants.find(p => [p.id, p.phoneNumber, p.jid].some(x => String(x || '').startsWith(wa.me)));
           wa.isAdmin = !!meP?.admin;
           console.log('group', md.subject, 'bot admin:', wa.isAdmin);
+          return promoteAdmins(sock, gj, md);
         }).catch(e => console.log('groupMetadata err', e.message));
       }
       if (u.connection === 'close') {
@@ -110,6 +111,27 @@ async function senderPhone(sock, key) {
     } catch {}
   }
   return null;
+}
+
+// מספרי המנהל (ADMIN_PHONES) מקבלים ניהול בקבוצת "מי קיבל"
+export async function promoteAdmins(sock, gj, md) {
+  if (!wa.isAdmin) return;
+  md = md || await sock.groupMetadata(gj);
+  for (const ph of adminPhones()) {
+    const p = await (async () => {
+      for (const x of md.participants) {
+        const ids = [x.id, x.phoneNumber, x.jid].filter(Boolean);
+        if (ids.some(j => j.split('@')[0].split(':')[0] === ph)) return x;
+        const lid = ids.find(j => j.endsWith('@lid'));
+        if (lid) { try { const pn = await sock.signalRepository?.lidMapping?.getPNForLID(lid); if (pn && pn.split('@')[0].split(':')[0] === ph) return x; } catch {} }
+      }
+      return null;
+    })();
+    if (!p) { console.log('promote: not in group', ph); continue; }
+    if (p.admin) { console.log('promote: already admin', ph); continue; }
+    try { await sock.groupParticipantsUpdate(gj, [p.id], 'promote'); console.log('promote: done', ph); }
+    catch (e) { console.log('promote failed', ph, e.message); }
+  }
 }
 
 async function privatePhone(sock, key) {
