@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import { DATA_DIR, Dispatchers, Rides, getSetting } from './db.js';
 import { parseRide, splitRides } from './parse.js';
 import { enqueue, handleReply, setNotifier } from './flow.js';
+import { isAdmin, handleAdmin } from './admin-wa.js';
 
 const AUTH_DIR = path.join(DATA_DIR, 'wa-auth');
 const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/$/, '');
@@ -111,7 +112,27 @@ async function senderPhone(sock, key) {
   return null;
 }
 
+async function privatePhone(sock, key) {
+  const cands = [key.remoteJidAlt, key.senderPn, key.remoteJid].filter(Boolean);
+  for (const j of cands) if (j.endsWith('@s.whatsapp.net')) return j.split('@')[0].split(':')[0];
+  const lid = cands.find(j => j.endsWith('@lid'));
+  if (lid) { try { const pn = await sock.signalRepository?.lidMapping?.getPNForLID(lid); if (pn) return pn.split('@')[0].split(':')[0]; } catch {} }
+  return null;
+}
+
 async function onMessage(sock, m) {
+  // צ'אט פרטי עם הבוט — ניהול מהטלפון למספרי מנהל
+  const jid = m.key.remoteJid || '';
+  if (!m.key.fromMe && !jid.endsWith('@g.us') && !jid.endsWith('@broadcast') && !jid.endsWith('@newsletter')) {
+    const text = textOf(m).trim();
+    if (!text) return;
+    const phone = await privatePhone(sock, m.key);
+    if (!isAdmin(phone)) return;
+    const reply = async t => { await sock.sendMessage(jid, { text: t }); };
+    const sendTo = async (ph, t) => { try { await sock.sendMessage(`${ph}@s.whatsapp.net`, { text: t }); return true; } catch { return false; } };
+    try { await handleAdmin(text, reply, wa, sendTo); } catch (e) { console.error('admin', e); await reply('שגיאה: ' + e.message); }
+    return;
+  }
   const groupJid = getSetting('group_jid');
   if (!groupJid || m.key.remoteJid !== groupJid || m.key.fromMe) return;
   const text = textOf(m).trim();
