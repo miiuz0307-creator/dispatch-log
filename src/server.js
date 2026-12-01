@@ -4,7 +4,7 @@ import path from 'node:path';
 import QRCode from 'qrcode';
 import { Dispatchers, Rides, getSetting, setSetting } from './db.js';
 import { wa, requestPairing, logoutWa, listGroups } from './wa.js';
-import { loginSendCode, loginResend, loginVerify, logout } from './tg.js';
+import { loginSendCode, loginResend, loginVerify, logout, dropClient } from './tg.js';
 import { logs, enqueue } from './flow.js';
 
 const PASSWORD = process.env.ADMIN_PASSWORD || 'admin8080';
@@ -53,7 +53,7 @@ export function startServer() {
   app.get('/api/dispatchers', auth, (_, res) => {
     res.json(Dispatchers.all().map(d => ({
       id: d.id, name: d.name, wa_phone: d.wa_phone, active: !!d.active,
-      tg: !!d.tg_session, tg_name: d.tg_name, tg_phone: d.tg_phone, token: d.token,
+      tg: !!d.tg_session, tg_name: d.tg_name, tg_phone: d.tg_phone, tg_bot: d.tg_bot, token: d.token,
     })));
   });
   app.post('/api/dispatchers', auth, (req, res) => {
@@ -65,6 +65,11 @@ export function startServer() {
     Dispatchers.update(id, { active: req.body.active ? 1 : 0 });
     if (!req.body.active) await logout(id); // סדרן שעזב — מנתקים גם את הטלגרם
     res.json({ ok: true });
+  });
+  app.post('/api/dispatchers/:id/bot', auth, (req, res) => {
+    const id = Number(req.params.id);
+    const b = String(req.body.bot || '').replace(/^@/, '').trim() || null;
+    Dispatchers.update(id, { tg_bot: b }); dropClient(id); res.json({ ok: true });
   });
   app.post('/api/dispatchers/:id/tg-logout', auth, async (req, res) => { await logout(Number(req.params.id)); res.json({ ok: true }); });
   app.delete('/api/dispatchers/:id', auth, async (req, res) => {

@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS rides (
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 `);
 try { db.exec('ALTER TABLE rides ADD COLUMN batch_id TEXT'); } catch {}
+try { db.exec('ALTER TABLE dispatchers ADD COLUMN tg_bot TEXT'); } catch {}
 try { db.exec('ALTER TABLE rides ADD COLUMN batch_idx INTEGER'); } catch {}
 
 export const newToken = () => crypto.randomBytes(9).toString('base64url');

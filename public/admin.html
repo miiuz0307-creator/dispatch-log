@@ -177,7 +177,7 @@ function renderDisp() {
       <div class="info">
         <div class="name">${esc(d.name)}</div>
         <div class="muted" dir="ltr" style="text-align:right">${local(d.wa_phone)}</div>
-        <div>${!d.active ? '<span class="pill r">חסום</span>' : d.tg ? `<span class="pill g">טלגרם מחובר</span> <span class="muted">${esc(d.tg_name || '')}</span>` : '<span class="pill n">טלגרם לא מחובר</span>'}</div>
+        <div>${!d.active ? '<span class="pill r">חסום</span>' : d.tg ? `<span class="pill g">טלגרם מחובר</span> <span class="muted">${esc(d.tg_name || '')}</span><div class="muted" dir="ltr" style="text-align:right">🤖 ${d.tg_bot ? '@' + esc(d.tg_bot) : 'זיהוי אוטומטי'} <a href="#" onclick="setBot(${d.id});return false">שנה</a></div>` : '<span class="pill n">טלגרם לא מחובר</span>'}</div>
       </div>
       <div class="row" style="flex-direction:column;gap:4px">
         ${d.active ? `<button onclick="shareLink(${d.id})">🔗 קישור</button>` : ''}
@@ -188,6 +188,12 @@ function renderDisp() {
 async function setActive(id, active) {
   if (!active && !confirm('לחסום את הסדרן? החיבור לטלגרם שלו ינותק.')) return renderDisp();
   await api(`/api/dispatchers/${id}/active`, { method: 'POST', body: { active } }); loadDisp();
+}
+async function setBot(id) {
+  const d = disp.find(x => x.id === id);
+  const b = prompt('שם המשתמש של הדרייבוט של הסדרן (למשל drivebot_1p8rmx_bot). ריק = זיהוי אוטומטי', d.tg_bot || '');
+  if (b === null) return;
+  await api(`/api/dispatchers/${id}/bot`, { method: 'POST', body: { bot: b } }); loadDisp();
 }
 async function tgLogout(id) { if (confirm('לנתק את הטלגרם של הסדרן?')) { await api(`/api/dispatchers/${id}/tg-logout`, { method: 'POST' }); loadDisp(); } }
 function shareLink(id) {

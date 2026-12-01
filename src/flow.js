@@ -3,7 +3,7 @@ import { Rides, Dispatchers, getSetting, setSetting } from './db.js';
 
 // שורה קבועה שמתווספת מתחת לטקסט של כל נסיעה (למשל "קיבל מיאיר")
 export const rideSuffix = () => (getSetting('ride_suffix') ?? process.env.RIDE_SUFFIX ?? '').trim();
-import { openConversation, hasButton, buttonTexts, diagnose, human } from './tg.js';
+import { openConversation, hasButton, buttonTexts, diagnose, human, dropClient } from './tg.js';
 import { parseRide, desiredPrice, botPriceIsSafe } from './parse.js';
 
 const FIX_TIMEOUT = Number(process.env.FIX_TIMEOUT_MIN || 10) * 60 * 1000;
@@ -168,7 +168,24 @@ async function runRideBody(rideId, ride) {
   } catch (e) {
     waitingFix.delete(rideId);
     const raw = e.errorMessage || e.message || '';
-    if (/BOT_ACCESS_RESTRICTED/.test(raw) && d) diagnose(d).catch(() => {});
+    if (/BOT_ACCESS_RESTRICTED/.test(raw) && d) {
+      diagnose(d).catch(() => {});
+      // אולי הסדרן עובד עם דרייבוט אחר — מאפסים ומזהים מחדש, ומנסים פעם אחת נוספת
+      if (!ride._retried) {
+        const old = d.tg_bot;
+        Dispatchers.update(d.id, { tg_bot: null });
+        dropClient(d.id);
+        const fresh = Dispatchers.byId(d.id);
+        try { await openConversation(fresh, () => {}); } catch {}
+        const now = Dispatchers.byId(d.id).tg_bot;
+        if (now && now !== old) {
+          L(`דרייבוט הוחלף ל-@${now} — מנסה שוב`);
+          Rides.update(rideId, { status: 'queued', error: null });
+          ride._retried = true;
+          return runRideBody(rideId, { ...Rides.byId(rideId), _retried: true });
+        }
+      }
+    }
     if (/BOT_ACCESS_RESTRICTED/.test(raw)) e.message = 'לחשבון הטלגרם שלך אין גישה לדרייבוט (הבוט פתוח רק למשתמשים מאושרים)';
     else if (/USER_IS_BLOCKED|YOU_BLOCKED_USER/.test(raw)) e.message = 'הדרייבוט חסום בחשבון הטלגרם שלך';
     else if (/FLOOD_WAIT/.test(raw)) e.message = 'טלגרם ביקש להאט — נסה שוב בעוד כמה דקות';

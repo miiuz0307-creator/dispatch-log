@@ -96,10 +96,12 @@ export async function loginVerify(dispatcherId, code, password) {
     if (!(await client.isUserAuthorized())) return { needPassword: true };
     const me = await client.getMe();
     const session = client.session.save();
+    const tgBot = await detectDrivebot(client);
     Dispatchers.update(dispatcherId, {
       tg_session: session,
       tg_phone: p.phone,
       tg_name: [me.firstName, me.lastName].filter(Boolean).join(' ') + (me.username ? ` @${me.username}` : ''),
+      tg_bot: tgBot,
     });
     pendingLogins.delete(dispatcherId);
     await client.disconnect();
@@ -112,6 +114,18 @@ export async function loginVerify(dispatcherId, code, password) {
     if (msg === 'PASSWORD_HASH_INVALID') throw new Error('סיסמה שגויה');
     throw new Error(msg);
   }
+}
+
+// לכל סדרן יש דרייבוט משלו (נוצר ע"י @prod_drivebot), למשל @drivebot_1p8rmx_bot.
+// מחפשים אותו בצ'אטים של החשבון: בוט בשם drivebot_XXXX_bot (לא dispatch / prod), הכי עדכני.
+const RE_DRIVEBOT = /^drivebot_[a-z0-9]+_bot$/i;
+export async function detectDrivebot(client) {
+  try {
+    const dialogs = await client.getDialogs({ limit: 300 });
+    const bots = dialogs.filter(x => x.entity?.bot && RE_DRIVEBOT.test(x.entity.username || ''));
+    console.log('detectDrivebot', bots.map(x => x.entity.username).join(','));
+    return bots[0]?.entity.username || null; // הדיאלוגים ממוינים מהעדכני לישן
+  } catch (e) { console.log('detectDrivebot err', e.message); return null; }
 }
 
 // ---------- לקוחות פעילים ----------
@@ -133,7 +147,7 @@ export async function logout(id) {
       await c.disconnect();
     } catch {}
   }
-  Dispatchers.update(id, { tg_session: null, tg_name: null });
+  Dispatchers.update(id, { tg_session: null, tg_name: null, tg_bot: null });
 }
 
 async function getConv(d) {
@@ -146,7 +160,9 @@ async function getConv(d) {
     Dispatchers.update(d.id, { tg_session: null, tg_name: null });
     throw new Error('החיבור לטלגרם של הסדרן נותק — צריך להתחבר מחדש');
   }
-  const bot = await client.getEntity(BOT_USERNAME);
+  let botName = d.tg_bot || await detectDrivebot(client);
+  if (botName && botName !== d.tg_bot) { Dispatchers.update(d.id, { tg_bot: botName }); d.tg_bot = botName; }
+  const bot = await client.getEntity(botName || BOT_USERNAME);
   c = { client, bot, events: [], seq: 0, seen: new Set() };
   // עדכונים בזמן אמת לא תמיד מגיעים — לכן קוראים את הצ'אט ישירות (polling)
   c.poll = async () => {
