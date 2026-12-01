@@ -63,6 +63,12 @@ export async function startWa() {
         wa.status = 'open'; wa.qr = null; wa.pairingCode = null; pairingPhone = null;
         wa.me = sock.user?.id?.split(':')[0];
         console.log('WA connected', wa.me);
+        const gj = getSetting('group_jid');
+        if (gj) sock.groupMetadata(gj).then(md => {
+          const meP = md.participants.find(p => [p.id, p.phoneNumber, p.jid].some(x => String(x || '').startsWith(wa.me)));
+          wa.isAdmin = !!meP?.admin;
+          console.log('group', md.subject, 'bot admin:', wa.isAdmin);
+        }).catch(e => console.log('groupMetadata err', e.message));
       }
       if (u.connection === 'close') {
         const code = u.lastDisconnect?.error?.output?.statusCode;
@@ -204,7 +210,20 @@ async function sendText(text, quotedMsg) {
   } catch { return null; }
 }
 
+// מחיקת הודעה מהקבוצה (לכולם). הבוט חייב להיות מנהל בקבוצה כדי למחוק הודעות של אחרים
+async function removeMsg(key) {
+  try { await wa.sock?.sendMessage(key.remoteJid, { delete: key }); return true; }
+  catch (e) { console.log('delete failed', e.message); return false; }
+}
+
 setNotifier({
+  remove: async ride => {
+    if (getSetting('delete_on_done', '1') !== '1') return;
+    const key = JSON.parse(ride.wa_key);
+    await removeMsg(key);
+    // גם הודעת השגיאה/בקשת המחיר שהבוט שלח על הנסיעה הזאת
+    if (ride.error_msg_id) await removeMsg({ remoteJid: key.remoteJid, id: ride.error_msg_id, fromMe: true });
+  },
   react: (ride, emoji) => react(JSON.parse(ride.wa_key), emoji),
   reply: (ride, text) => {
     const key = JSON.parse(ride.wa_key);

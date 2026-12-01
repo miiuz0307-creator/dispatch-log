@@ -37,6 +37,7 @@ export function startServer() {
       wa: { status: wa.status, me: wa.me, pairingCode: wa.pairingCode, qr: wa.qr ? await QRCode.toDataURL(wa.qr) : null },
       group: { id: getSetting('group_jid'), name: getSetting('group_name') },
       suffix: getSetting('ride_suffix') ?? process.env.RIDE_SUFFIX ?? '',
+      deleteOnDone: getSetting('delete_on_done', '1') === '1',
     });
   });
   app.post('/api/wa/pair', auth, async (req, res) => { await requestPairing(req.body.phone); res.json({ ok: true }); });
@@ -47,6 +48,7 @@ export function startServer() {
     res.json({ ok: true });
   });
 
+  app.post('/api/delete-on-done', auth, (req, res) => { setSetting('delete_on_done', req.body.on ? '1' : '0'); res.json({ ok: true }); });
   app.post('/api/suffix', auth, (req, res) => { setSetting('ride_suffix', String(req.body.suffix || '').trim()); res.json({ ok: true }); });
 
   // ----- סדרנים -----

@@ -8,7 +8,7 @@ import { parseRide, desiredPrice, botPriceIsSafe } from './parse.js';
 
 const FIX_TIMEOUT = Number(process.env.FIX_TIMEOUT_MIN || 10) * 60 * 1000;
 
-let notify = { react: async () => {}, reply: async () => null };
+let notify = { react: async () => {}, reply: async () => null, remove: async () => {} };
 export function setNotifier(n) { notify = n; }
 
 const queues = new Map();      // dispatcherId -> promise chain
@@ -48,6 +48,7 @@ async function checkBatch(batchId) {
   const done = rows.filter(r => r.status === 'done').length;
   const failed = rows.filter(r => r.status !== 'done');
   await notify.react(rows[0], failed.length ? '⚠️' : '✅');
+  if (!failed.length) { await notify.remove(rows[0]); return; } // הכל תועד — מוחקים את הרשימה, בלי סיכום
   await notify.reply(rows[0], `🏁 סיום הרשימה: ${done} מתוך ${rows.length} תועדו.` +
     (failed.length ? `\n❌ לא תועדו: ${failed.map(r => r.batch_idx).join(', ')} — לתיקון השב על הודעת השגיאה של כל אחת (*לחייב X* או *שוב*)` : ''));
 }
@@ -164,7 +165,12 @@ async function runRideBody(rideId, ride) {
     Rides.update(rideId, { status: 'done', charge_id: chargeId });
     L(`✅ תועד${chargeId ? ` (חיוב ${chargeId})` : ''}`);
     await react(ride, '✅');
-    if (inBatch && getSetting('batch_done:' + ride.batch_id)) await notify.reply(ride, `✅ ${tag}תועדה`);
+    if (!inBatch) { await human(1500, 2500); await notify.remove(Rides.byId(rideId)); }
+    else if (getSetting('batch_done:' + ride.batch_id)) {
+      // נסיעה מרשימה שתוקנה אחרי הסיכום — מוחקים את הודעת השגיאה שלה
+      const r = Rides.byId(rideId);
+      if (r.error_msg_id) { const k = JSON.parse(r.wa_key); await notify.remove({ ...r, wa_key: JSON.stringify({ remoteJid: k.remoteJid, id: r.error_msg_id, fromMe: true }), error_msg_id: null }); }
+    }
   } catch (e) {
     waitingFix.delete(rideId);
     const raw = e.errorMessage || e.message || '';

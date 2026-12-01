@@ -70,6 +70,12 @@
         <div id="groupBox"></div>
       </div>
       <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <div><h2 style="margin:0">מחיקת הודעה אחרי תיעוד</h2><div class="muted">נסיעה שתועדה ✅ נמחקת מהקבוצה. הבוט חייב להיות מנהל בקבוצה.</div></div>
+          <label class="switch"><input type="checkbox" id="delOn" onchange="setDel(this.checked)"><span></span></label>
+        </div>
+      </div>
+      <div class="card">
         <h2>שורה שתתווסף לכל נסיעה</h2>
         <p class="muted">נכתבת בדרייבוט מתחת לטקסט של כל נסיעה. להשאיר ריק = בלי תוספת.</p>
         <div class="row"><input id="suffix" placeholder="למשל: קיבל מיאיר"><button class="pri" onclick="saveSuffix()">שמור</button></div>
@@ -139,6 +145,7 @@ async function loadStatus() {
       ${w.qr ? `<details style="margin-top:10px"><summary class="muted">או סריקת QR ממכשיר אחר</summary><img src="${w.qr}" style="width:240px;max-width:100%"></details>` : ''}`;
   }
   $('#waBox').innerHTML = h;
+  $('#delOn').checked = !!s.deleteOnDone;
   $('#suffixNow').textContent = s.suffix ? `כרגע: "${s.suffix}"` : 'כרגע: בלי תוספת';
   if (document.activeElement !== $('#suffix') && !$('#suffix').dataset.touched) $('#suffix').value = s.suffix || '';
 
@@ -151,6 +158,7 @@ async function loadStatus() {
   $('#groupBox').innerHTML = g;
   if (groupsCache) filterGroups('');
 }
+async function setDel(on) { await api('/api/delete-on-done', { method: 'POST', body: { on } }); }
 async function saveSuffix() { await api('/api/suffix', { method: 'POST', body: { suffix: $('#suffix').value } }); $('#suffix').dataset.touched = ''; loadStatus(); }
 document.addEventListener('input', e => { if (e.target.id === 'suffix') e.target.dataset.touched = '1'; });
 async function pair() { await api('/api/wa/pair', { method: 'POST', body: { phone: $('#pairPhone').value } }); setTimeout(loadStatus, 2500); setTimeout(loadStatus, 6000); }
