@@ -58,7 +58,9 @@ export function parseRide(raw) {
   const textPrice = pm ? Number(pm[1]) : null;
   // כל המספרים בטקסט (לבדיקה אם המחיר שהבוט זיהה הוא חד-משמעי)
   // מספר שבא אחרי מילת כתובת (רחוב 600, בניין 3) לא נחשב מחיר אפשרי — מסומן כ-NaN
-  const numbers = [...rideText.matchAll(/(\S+\s*)?(\d+)/g)].map(m =>
+  // שעות (17:45) לא נחשבות מספרים במחיר
+  const noTimes = rideText.replace(/\b\d{1,2}[:.]\d{2}\b/g, ' ');
+  const numbers = [...noTimes.matchAll(/(\S+\s*)?(\d+)/g)].map(m =>
     /(רחוב|רח['׳]?|מס['׳]?|מספר|בית|בניין|קומה|דירה|כניסה)\s*$/.test(m[1] || '') ? NaN : Number(m[2]));
 
   const result = {

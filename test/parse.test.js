@@ -82,3 +82,11 @@ t('ק באותה שורה עם טלפון הנהג', () => {
 t('ק צמוד למספר', () => assert.equal(parseRide('א ב 100ש\n0501234567\nק0527654321').driverPhone, '0527654321'));
 t('ק בסוף שורת הטקסט', () => assert.equal(parseRide('בב שמש 350 קיבלת מיאיר ק\n0583232213\n0533741433').rideText, 'בב שמש 350 קיבלת מיאיר'));
 t('פיצול רשימה עם ק', () => assert.equal(splitRides('א ב 100ש\n0501234567\nק\n0527654321\nג ד 200ש\n0501234568\nק 0527654322').length, 2));
+
+t('שעה בהודעה לא מפריעה למחיר', () => {
+  const p = parseRide('17:45\nים מעלה החמישה 150\nמלכי ישראל מיניק\n0533120915\n\n055-563-2939');
+  assert.equal(botPriceIsSafe(p, 150), true);
+  assert.equal(p.customerPhone, '0533120915');
+  assert.equal(p.driverPhone, '0555632939');
+});
+t('13:45 משועע ביתר בב 250', () => assert.equal(botPriceIsSafe(parseRide('13:45 משועע\nביתר בב 250\nישמח ישראל\n0548459917\n+972 52-974-2388'), 250), true));
