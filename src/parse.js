@@ -59,7 +59,9 @@ export function parseRide(raw) {
   // כל המספרים בטקסט (לבדיקה אם המחיר שהבוט זיהה הוא חד-משמעי)
   // מספר שבא אחרי מילת כתובת (רחוב 600, בניין 3) לא נחשב מחיר אפשרי — מסומן כ-NaN
   // שעות (17:45) לא נחשבות מספרים במחיר
-  const noTimes = rideText.replace(/\b\d{1,2}[:.]\d{2}\b/g, ' ');
+  // וגם "15 דק", "3 נוסעים", "2 מזוודות" — לא מחיר
+  const noTimes = rideText.replace(/\b\d{1,2}[:.]\d{2}\b/g, ' ')
+    .replace(/\d+\s*(?:דק(?:ות|ה|'|׳)?|ד['׳]|נוסעים|נוסע|מקומות|מזוודות|מזוודה|ילדים|כסא(?:ות)?)(?![א-ת])/g, ' ');
   const numbers = [...noTimes.matchAll(/(\S+\s*)?(\d+)/g)].map(m =>
     /(רחוב|רח['׳]?|מס['׳]?|מספר|בית|בניין|קומה|דירה|כניסה)\s*$/.test(m[1] || '') ? NaN : Number(m[2]));
 
@@ -90,7 +92,9 @@ export function desiredPrice(p) {
 export function botPriceIsSafe(p, botPrice) {
   if (botPrice == null) return false;
   const uniq = [...new Set(p.numbers)];
-  return uniq.length === 1 && uniq[0] === botPrice;
+  if (uniq.length === 1) return uniq[0] === botPrice;
+  // כמה מספרים: בטוח רק אם המחיר שהבוט זיהה מופיע, הוא לפחות 30, וכל השאר קטנים מ-30 (דקות / נוסעים וכו')
+  return botPrice >= 30 && uniq.includes(botPrice) && uniq.every(n => n === botPrice || n < 30);
 }
 
 // פיצול הודעה עם כמה נסיעות: כל נסיעה = שורות טקסט, טלפון לקוח, טלפון נהג (ואופציונלי "לחייב X").

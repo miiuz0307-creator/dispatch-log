@@ -90,3 +90,8 @@ t('שעה בהודעה לא מפריעה למחיר', () => {
   assert.equal(p.driverPhone, '0555632939');
 });
 t('13:45 משועע ביתר בב 250', () => assert.equal(botPriceIsSafe(parseRide('13:45 משועע\nביתר בב 250\nישמח ישראל\n0548459917\n+972 52-974-2388'), 250), true));
+
+t('15 דק בב אלעד 160', () => assert.equal(botPriceIsSafe(parseRide('15 דק בב אלעד 160 נקו מיניק רבי עקיבא\n0501234567\n0527654321'), 160), true));
+t('מספר קטן נוסף לא מפריע', () => assert.equal(botPriceIsSafe(parseRide('בב ים 220 3 נוסעים\n0501234567\n0527654321'), 220), true));
+t('שני מחירים אפשריים — שואלים', () => assert.equal(botPriceIsSafe(parseRide('בב ים 220 או 250\n0501234567\n0527654321'), 220), false));
+t('רחוב 600 עדיין לא', () => assert.equal(botPriceIsSafe(parseRide('בני ברק רחוב 600 לאשדוד\n0501234567\n0527654321'), 600), false));
