@@ -1,7 +1,7 @@
 // טלגרם: חיבור החשבונות של הסדרנים (userbot) ושיחה עם הדרייבוט
 import { TelegramClient, Api } from 'teleproto';
 import { StringSession } from 'teleproto/sessions';
-import { Dispatchers } from './db.js';
+import { Dispatchers, getSetting, setSetting } from './db.js';
 
 // טקסט של הודעה — כולל "הודעות עשירות" (Rich) שהדרייבוט שולח
 export const msgText = m => (m?.message || (() => { try { return m?.richText || ''; } catch { return ''; } })() || '');
@@ -35,8 +35,37 @@ function toIntl(p) {
   return '+' + d;
 }
 
+// שמירת בקשת קוד פתוחה גם בדיסק — כדי שקוד שכבר נשלח יעבוד גם אחרי הפעלה מחדש של השרת
+function savePending(id) {
+  const p = pendingLogins.get(id);
+  if (!p) return setSetting('pending:' + id, '');
+  setSetting('pending:' + id, JSON.stringify({ session: p.client.session.save(), phone: p.phone, phoneCodeHash: p.phoneCodeHash, at: p.at, where: p.where }));
+}
+async function restorePending(id) {
+  if (pendingLogins.has(id)) return pendingLogins.get(id);
+  const raw = getSetting('pending:' + id);
+  if (!raw) return null;
+  try {
+    const j = JSON.parse(raw);
+    if (Date.now() - j.at > 60 * 60 * 1000) return null;
+    const client = makeClient(j.session);
+    await client.connect();
+    const p = { client, phone: j.phone, phoneCodeHash: j.phoneCodeHash, at: j.at, where: j.where };
+    pendingLogins.set(id, p);
+    return p;
+  } catch { return null; }
+}
+
+export const hasPendingLogin = id => {
+  let p = pendingLogins.get(id);
+  if (!p) { try { const j = JSON.parse(getSetting('pending:' + id) || 'null'); if (j) p = j; } catch {} }
+  return !!p && Date.now() - p.at < 20 * 60 * 1000;
+};
+
 export async function loginSendCode(dispatcherId, phone) {
-  const old = pendingLogins.get(dispatcherId);
+  const old = await restorePending(dispatcherId);
+  // קוד נשלח לאותו מספר לפני פחות מ-3 דקות — לא מבקשים חדש (טלגרם חוסם אחרי כמה בקשות)
+  if (old && old.phone === toIntl(phone) && Date.now() - old.at < 3 * 60 * 1000) return { where: old.where || 'app', canResend: false, reused: true };
   if (old) { try { await old.client.disconnect(); } catch {} }
   const client = makeClient();
   await client.connect();
@@ -45,7 +74,8 @@ export async function loginSendCode(dispatcherId, phone) {
     phoneNumber: intl, apiId: API_ID, apiHash: API_HASH, settings: new Api.CodeSettings({}),
   }));
   if (r.className === 'auth.SentCodeSuccess') throw new Error('נסה שוב');
-  pendingLogins.set(dispatcherId, { client, phone: intl, phoneCodeHash: r.phoneCodeHash });
+  pendingLogins.set(dispatcherId, { client, phone: intl, phoneCodeHash: r.phoneCodeHash, at: Date.now(), where: codeWhere(r.type) });
+  savePending(dispatcherId);
   console.log('tg sendCode', dispatcherId, intl.slice(0, 6) + '…', r.type?.className, r.nextType?.className);
   return { where: codeWhere(r.type), canResend: !!r.nextType };
 }
@@ -61,16 +91,17 @@ function codeWhere(t) {
 }
 
 export async function loginResend(dispatcherId) {
-  const p = pendingLogins.get(dispatcherId);
+  const p = await restorePending(dispatcherId);
   if (!p) throw new Error('יש לבקש קוד מחדש');
   const r = await p.client.invoke(new Api.auth.ResendCode({ phoneNumber: p.phone, phoneCodeHash: p.phoneCodeHash }));
-  p.phoneCodeHash = r.phoneCodeHash;
+  p.phoneCodeHash = r.phoneCodeHash; p.at = Date.now();
+  savePending(dispatcherId);
   console.log('tg resend', dispatcherId, r.type?.className);
   return { where: codeWhere(r.type), canResend: !!r.nextType };
 }
 
 export async function loginVerify(dispatcherId, code, password) {
-  const p = pendingLogins.get(dispatcherId);
+  const p = await restorePending(dispatcherId);
   if (!p) throw new Error('יש לבקש קוד מחדש');
   const { client } = p;
   try {
@@ -104,6 +135,7 @@ export async function loginVerify(dispatcherId, code, password) {
       tg_bot: tgBot,
     });
     pendingLogins.delete(dispatcherId);
+    setSetting('pending:' + dispatcherId, '');
     await client.disconnect();
     dropClient(dispatcherId);
     return { ok: true, name: me.firstName };

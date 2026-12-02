@@ -12,7 +12,7 @@
   input { font:inherit; font-size:18px; padding:12px; border:1px solid #e3e6ec; border-radius:10px; width:100%; box-sizing:border-box; direction:ltr; text-align:center; }
   button { font:inherit; font-size:17px; width:100%; padding:12px; margin-top:10px; border:0; border-radius:10px; background:#2b5cd6; color:#fff; cursor:pointer; }
   button:disabled { opacity:.5; }
-  .err { color:#c9302c; font-size:14px; margin-top:8px; min-height:18px; }
+  .err { color:#c9302c; font-size:14px; margin-top:8px; min-height:18px; white-space:pre-line; }
   .ok { font-size:40px; text-align:center; }
   .hide { display:none; }
 </style>
@@ -26,6 +26,7 @@
     <p>מספר הטלפון של הטלגרם שלך:</p>
     <input id="phone" inputmode="tel">
     <button id="b1" onclick="sendCode()">שלח לי קוד</button>
+    <button id="haveCode" class="hide" onclick="show('s2');$('#where').innerHTML='הקלד את הקוד <b>האחרון</b> שקיבלת בטלגרם (צ׳אט Telegram):';$('#b3').classList.add('hide');$('#code').focus()" style="background:#fff;color:#2b5cd6;border:1px solid #2b5cd6">כבר יש לי קוד</button>
   </div>
 
   <div id="s2" class="hide">
@@ -53,7 +54,7 @@ const $ = s => document.querySelector(s);
 const show = id => ['s1','s2','s3'].forEach(x => $('#' + x).classList.toggle('hide', x !== id));
 const api = async (u, body) => {
   const r = await fetch(u, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
-  const j = await r.json(); if (!r.ok) throw new Error(j.error || 'שגיאה'); return j;
+  const j = await r.json(); if (!r.ok) { const er = new Error(j.error || 'שגיאה'); er.pending = j.pending; throw er; } return j;
 };
 (async () => {
   try {
@@ -61,12 +62,13 @@ const api = async (u, body) => {
     $('#hello').textContent = 'שלום ' + d.name;
     $('#phone').value = String(d.wa_phone).replace(/^972/, '0');
     if (d.connected) show('s3');
+    if (d.pending) $('#haveCode').classList.remove('hide');
   } catch (e) { $('#err').textContent = e.message; $('#s1').classList.add('hide'); }
 })();
 async function sendCode() {
   $('#err').textContent = ''; $('#b1').disabled = true;
   try { const r = await api(`/api/c/${tok}/code`, { phone: $('#phone').value }); showWhere(r); show('s2'); $('#code').focus(); }
-  catch (e) { $('#err').textContent = e.message; }
+  catch (e) { $('#err').textContent = e.message; if (e.pending) $('#haveCode').classList.remove('hide'); }
   $('#b1').disabled = false;
 }
 const WHERE = {

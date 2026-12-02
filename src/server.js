@@ -4,7 +4,21 @@ import path from 'node:path';
 import QRCode from 'qrcode';
 import { Dispatchers, Rides, getSetting, setSetting } from './db.js';
 import { wa, requestPairing, logoutWa, listGroups } from './wa.js';
-import { loginSendCode, loginResend, loginVerify, logout, dropClient } from './tg.js';
+import { loginSendCode, loginResend, loginVerify, logout, dropClient, hasPendingLogin } from './tg.js';
+
+function tgErr(e) {
+  const m = e.errorMessage || e.message || '';
+  const fw = m.match(/FLOOD_WAIT_(\d+)/) || (e.seconds ? [0, e.seconds] : null);
+  if (fw || /FLOOD/.test(m)) {
+    const sec = Number(fw?.[1] || 0);
+    const when = sec > 3600 ? `${Math.ceil(sec / 3600)} שעות` : `${Math.max(1, Math.ceil(sec / 60))} דקות`;
+    return `טלגרם חסם זמנית שליחת קודים למספר הזה כי היו יותר מדי ניסיונות. אפשר לנסות שוב בעוד ${when}.\nאם כבר קיבלת קוד בטלגרם — לחץ "כבר יש לי קוד".`;
+  }
+  if (m === 'PHONE_NUMBER_INVALID') return 'מספר טלפון לא תקין';
+  if (m === 'PHONE_NUMBER_BANNED') return 'המספר הזה חסום בטלגרם';
+  if (m === 'SEND_CODE_UNAVAILABLE') return 'אין עוד דרך לשלוח קוד — נסה שוב מאוחר יותר';
+  return m;
+}
 import { logs, enqueue } from './flow.js';
 
 const PASSWORD = process.env.ADMIN_PASSWORD || 'admin8080';
@@ -96,17 +110,17 @@ export function startServer() {
   };
   app.get('/api/c/:token', (req, res) => {
     const d = byTok(req, res); if (!d) return;
-    res.json({ name: d.name, wa_phone: d.wa_phone, connected: !!d.tg_session, tg_name: d.tg_name });
+    res.json({ name: d.name, wa_phone: d.wa_phone, connected: !!d.tg_session, tg_name: d.tg_name, pending: hasPendingLogin(d.id) });
   });
   app.post('/api/c/:token/code', async (req, res) => {
     const d = byTok(req, res); if (!d) return;
     try { res.json(await loginSendCode(d.id, req.body.phone || d.wa_phone)); }
-    catch (e) { res.status(400).json({ error: e.errorMessage === 'PHONE_NUMBER_INVALID' ? 'מספר טלפון לא תקין' : (e.errorMessage || e.message) }); }
+    catch (e) { console.log('sendCode err', d.id, e.errorMessage || e.message); res.status(400).json({ error: tgErr(e), pending: hasPendingLogin(d.id) }); }
   });
   app.post('/api/c/:token/resend', async (req, res) => {
     const d = byTok(req, res); if (!d) return;
     try { res.json(await loginResend(d.id)); }
-    catch (e) { res.status(400).json({ error: e.errorMessage === 'SEND_CODE_UNAVAILABLE' ? 'אין עוד דרך לשלוח קוד — נסה שוב בעוד כמה דקות' : (e.errorMessage || e.message) }); }
+    catch (e) { res.status(400).json({ error: tgErr(e) }); }
   });
   app.post('/api/c/:token/verify', async (req, res) => {
     const d = byTok(req, res); if (!d) return;
