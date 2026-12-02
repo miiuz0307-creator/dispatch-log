@@ -23,7 +23,7 @@
   <h1 id="hello">חיבור טלגרם</h1>
   <p>כדי שהנסיעות שאתה שולח בקבוצת הוואטסאפ יתועדו בדרייבוט <b>בשם שלך</b>, צריך לחבר פעם אחת את הטלגרם שלך.</p>
 
-  <div id="s0">
+  <div id="s0" class="hide">
     <a id="tgBtn" class="big" href="#" onclick="return qrGo(event)">📲 התחבר בלחיצה אחת</a>
     <p id="qrMsg" style="font-size:14px"></p>
     <div id="qrBox" class="hide" style="text-align:center">
@@ -35,10 +35,10 @@
       <input id="qrPw" type="password">
       <button onclick="qrPw()">אישור</button>
     </div>
-    <p style="text-align:center;margin-top:18px"><a href="#" onclick="show('s1');return false">או: התחברות עם קוד ←</a></p>
+
   </div>
 
-  <div id="s1" class="hide">
+  <div id="s1">
     <p>מספר הטלפון של הטלגרם שלך:</p>
     <input id="phone" inputmode="tel">
     <button id="b1" onclick="sendCode()">שלח לי קוד</button>
@@ -77,8 +77,10 @@ const api = async (u, body) => {
     const d = await api('/api/c/' + tok);
     $('#hello').textContent = 'שלום ' + d.name;
     $('#phone').value = String(d.wa_phone).replace(/^972/, '0');
-    if (d.connected) show('s3');
+    if (d.connected) { show('s3'); return; }
     if (d.pending) $('#haveCode').classList.remove('hide');
+    // שליחת קוד אוטומטית לטלגרם מיד בפתיחת הדף (פעם אחת)
+    sendCode();
   } catch (e) { $('#err').textContent = e.message; $('#s1').classList.add('hide'); }
 })();
 // ---- התחברות בלחיצה ----
@@ -118,7 +120,7 @@ async function sendCode() {
   $('#b1').disabled = false;
 }
 const WHERE = {
-  app: 'הקוד נשלח <b>בתוך אפליקציית הטלגרם</b> — בצ׳אט בשם <b>Telegram</b> (עם וי כחול). אם יש לך כמה חשבונות טלגרם, בדוק בחשבון של המספר הזה.',
+  app: 'הקוד נשלח <b>בתוך אפליקציית הטלגרם</b> — בצ׳אט בשם <b>Telegram</b> (עם וי כחול). אם יש לך כמה חשבונות טלגרם, בדוק בחשבון של המספר הזה.<br>⚠️ <b>להקליד את הקוד כאן בלבד</b> — לא לשלוח אותו לאף אחד בטלגרם, אחרת טלגרם חוסם.',
   sms: 'הקוד נשלח ב<b>SMS</b> למספר.',
   email: 'הקוד נשלח ל<b>מייל</b> שמחובר לחשבון הטלגרם שלך.',
   call: 'תקבל <b>שיחה</b> עם הקוד.',
