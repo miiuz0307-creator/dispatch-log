@@ -3,7 +3,7 @@ import { Rides, Dispatchers, getSetting, setSetting } from './db.js';
 
 // שורה קבועה שמתווספת מתחת לטקסט של כל נסיעה (למשל "קיבל מיאיר")
 export const rideSuffix = () => (getSetting('ride_suffix') ?? process.env.RIDE_SUFFIX ?? '').trim();
-import { openConversation, hasButton, buttonTexts, diagnose, human, dropClient } from './tg.js';
+import { openConversation, hasButton, buttonTexts, diagnose, human, dropClient, logout } from './tg.js';
 import { parseRide, desiredPrice, botPriceIsSafe } from './parse.js';
 
 const FIX_TIMEOUT = Number(process.env.FIX_TIMEOUT_MIN || 10) * 60 * 1000;
@@ -192,7 +192,12 @@ async function runRideBody(rideId, ride) {
         }
       }
     }
-    if (/BOT_ACCESS_RESTRICTED/.test(raw) && d && !Dispatchers.byId(d.id)?.tg_bot) e.message = 'בחשבון הטלגרם שחיברת לא נמצא דרייבוט. כנראה חיברת חשבון טלגרם אחר מזה שבו אתה עובד בדרייבוט — צריך להתנתק ולהתחבר עם החשבון הנכון';
+    if (/BOT_ACCESS_RESTRICTED/.test(raw) && d && !Dispatchers.byId(d.id)?.tg_bot) {
+      // חובר חשבון טלגרם בלי דרייבוט — מנתקים ושולחים לו קישור להתחבר עם החשבון הנכון
+      e.message = 'בחשבון הטלגרם שחיברת אין דרייבוט — כנראה חיברת חשבון אחר. ניתקתי אותו ושלחתי לך בפרטי קישור להתחבר עם החשבון שבו אתה עובד בדרייבוט';
+      await logout(d.id).catch(() => {});
+      await notify.dm?.(d, `שלום ${d.name},\nחשבון הטלגרם שחיברת למערכת הוא לא החשבון שבו אתה עובד בדרייבוט, ולכן הנסיעות לא תועדו.\nהתחבר מחדש עם החשבון הנכון (זה שיש בו את הצ׳אט "דרייבוט"):\n${(process.env.PUBLIC_URL || '').replace(/\/$/, '')}/c/${d.token}`);
+    }
     else if (/BOT_ACCESS_RESTRICTED/.test(raw)) e.message = 'לחשבון הטלגרם שלך אין גישה לדרייבוט (הבוט פתוח רק למשתמשים מאושרים)';
     else if (/USER_IS_BLOCKED|YOU_BLOCKED_USER/.test(raw)) e.message = 'הדרייבוט חסום בחשבון הטלגרם שלך';
     else if (/FLOOD_WAIT/.test(raw)) e.message = 'טלגרם ביקש להאט — נסה שוב בעוד כמה דקות';

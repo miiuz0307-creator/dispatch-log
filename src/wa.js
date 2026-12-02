@@ -249,6 +249,7 @@ async function removeMsg(key) {
 }
 
 setNotifier({
+  dm: async (d, text) => { try { await wa.sock?.sendMessage(`${d.wa_phone}@s.whatsapp.net`, { text }); } catch {} },
   remove: async ride => {
     if (getSetting('delete_on_done', '1') !== '1') return;
     const key = JSON.parse(ride.wa_key);
