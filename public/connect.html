@@ -14,7 +14,8 @@
   button:disabled { opacity:.5; }
   .err { color:#c9302c; font-size:14px; margin-top:8px; min-height:18px; white-space:pre-line; }
   .ok { font-size:40px; text-align:center; }
-  .hide { display:none; }
+  .hide { display:none !important; }
+  a.big { display:block; text-align:center; font-size:19px; padding:16px; border-radius:12px; background:#229ED9; color:#fff; text-decoration:none; font-weight:700; margin-top:6px; }
 </style>
 </head>
 <body>
@@ -22,7 +23,22 @@
   <h1 id="hello">חיבור טלגרם</h1>
   <p>כדי שהנסיעות שאתה שולח בקבוצת הוואטסאפ יתועדו בדרייבוט <b>בשם שלך</b>, צריך לחבר פעם אחת את הטלגרם שלך.</p>
 
-  <div id="s1">
+  <div id="s0">
+    <a id="tgBtn" class="big" href="#" onclick="return qrGo(event)">📲 התחבר בלחיצה אחת</a>
+    <p id="qrMsg" style="font-size:14px"></p>
+    <div id="qrBox" class="hide" style="text-align:center">
+      <p style="font-size:13px">מהמחשב או מטלפון אחר? סרוק בטלגרם: הגדרות ← מכשירים ← <b>קישור מכשיר</b></p>
+      <img id="qrImg" style="width:220px;max-width:100%;border-radius:8px">
+    </div>
+    <div id="qrPwWrap" class="hide">
+      <p>לחשבון שלך יש סיסמה (אימות דו-שלבי)<span id="qrHint"></span>. הקלד אותה:</p>
+      <input id="qrPw" type="password">
+      <button onclick="qrPw()">אישור</button>
+    </div>
+    <p style="text-align:center;margin-top:18px"><a href="#" onclick="show('s1');return false">או: התחברות עם קוד ←</a></p>
+  </div>
+
+  <div id="s1" class="hide">
     <p>מספר הטלפון של הטלגרם שלך:</p>
     <input id="phone" inputmode="tel">
     <button id="b1" onclick="sendCode()">שלח לי קוד</button>
@@ -51,7 +67,7 @@
 <script>
 const tok = location.pathname.split('/').pop();
 const $ = s => document.querySelector(s);
-const show = id => ['s1','s2','s3'].forEach(x => $('#' + x).classList.toggle('hide', x !== id));
+const show = id => ['s0','s1','s2','s3'].forEach(x => $('#' + x).classList.toggle('hide', x !== id));
 const api = async (u, body) => {
   const r = await fetch(u, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
   const j = await r.json(); if (!r.ok) { const er = new Error(j.error || 'שגיאה'); er.pending = j.pending; throw er; } return j;
@@ -65,6 +81,36 @@ const api = async (u, body) => {
     if (d.pending) $('#haveCode').classList.remove('hide');
   } catch (e) { $('#err').textContent = e.message; $('#s1').classList.add('hide'); }
 })();
+// ---- התחברות בלחיצה ----
+let qrTimer = null, qrUrl = null;
+async function qrGo(ev) {
+  if (qrUrl) return true; // כבר יש קישור — הכפתור פותח את טלגרם
+  ev.preventDefault();
+  $('#qrMsg').textContent = 'מכין…'; $('#err').textContent = '';
+  try { applyQr(await api(`/api/c/${tok}/qr`, {})); poll(); }
+  catch (e) { $('#err').textContent = e.message; $('#qrMsg').textContent = ''; }
+  return false;
+}
+function applyQr(st) {
+  if (st.url && st.url !== qrUrl) {
+    qrUrl = st.url; $('#tgBtn').href = st.url;
+    $('#tgBtn').textContent = '📲 לחץ כאן — ייפתח טלגרם, אשר שם את ההתחברות';
+    $('#qrMsg').innerHTML = 'בטלגרם יופיע חלון <b>"להתחבר?"</b> — לחץ <b>אישור / Log in</b>, וחזור לכאן.';
+  }
+  if (st.qr) { $('#qrImg').src = st.qr; $('#qrBox').classList.remove('hide'); }
+  if (st.status === 'need_password') { $('#qrPwWrap').classList.remove('hide'); $('#qrHint').textContent = st.hint ? ` (רמז: ${st.hint})` : ''; }
+  if (st.error) $('#err').textContent = st.error;
+  if (st.status === 'done') { clearInterval(qrTimer); show('s3'); }
+  if (st.status === 'expired') { clearInterval(qrTimer); qrUrl = null; $('#tgBtn').textContent = '📲 התחבר בלחיצה אחת'; $('#tgBtn').href = '#'; $('#qrBox').classList.add('hide'); $('#qrMsg').textContent = 'הזמן עבר — לחץ שוב.'; }
+  if (st.status === 'error') { clearInterval(qrTimer); qrUrl = null; $('#tgBtn').textContent = '📲 נסה שוב'; $('#tgBtn').href = '#'; }
+}
+function poll() { clearInterval(qrTimer); qrTimer = setInterval(async () => { try { applyQr(await api(`/api/c/${tok}/qr`)); } catch {} }, 2000); }
+async function qrPw() {
+  $('#err').textContent = '';
+  try { await api(`/api/c/${tok}/qr/password`, { password: $('#qrPw').value }); $('#qrPwWrap').classList.add('hide'); $('#qrMsg').textContent = 'בודק…'; }
+  catch (e) { $('#err').textContent = e.message; }
+}
+
 async function sendCode() {
   $('#err').textContent = ''; $('#b1').disabled = true;
   try { const r = await api(`/api/c/${tok}/code`, { phone: $('#phone').value }); showWhere(r); show('s2'); $('#code').focus(); }

@@ -4,7 +4,7 @@ import path from 'node:path';
 import QRCode from 'qrcode';
 import { Dispatchers, Rides, getSetting, setSetting } from './db.js';
 import { wa, requestPairing, logoutWa, listGroups } from './wa.js';
-import { loginSendCode, loginResend, loginVerify, logout, dropClient, hasPendingLogin } from './tg.js';
+import { loginSendCode, loginResend, loginVerify, logout, dropClient, hasPendingLogin, qrStart, qrStatus, qrPassword } from './tg.js';
 
 function tgErr(e) {
   const m = e.errorMessage || e.message || '';
@@ -121,6 +121,20 @@ export function startServer() {
     const d = byTok(req, res); if (!d) return;
     try { res.json(await loginResend(d.id)); }
     catch (e) { res.status(400).json({ error: tgErr(e) }); }
+  });
+  app.post('/api/c/:token/qr', async (req, res) => {
+    const d = byTok(req, res); if (!d) return;
+    try { const st = await qrStart(d.id); res.json({ ...st, qr: st.url ? await QRCode.toDataURL(st.url, { margin: 1, width: 280 }) : null }); }
+    catch (e) { res.status(400).json({ error: e.errorMessage || e.message }); }
+  });
+  app.get('/api/c/:token/qr', async (req, res) => {
+    const d = byTok(req, res); if (!d) return;
+    const st = qrStatus(d.id);
+    res.json({ ...st, qr: st.url ? await QRCode.toDataURL(st.url, { margin: 1, width: 280 }) : null });
+  });
+  app.post('/api/c/:token/qr/password', (req, res) => {
+    const d = byTok(req, res); if (!d) return;
+    try { res.json(qrPassword(d.id, String(req.body.password || ''))); } catch (e) { res.status(400).json({ error: e.message }); }
   });
   app.post('/api/c/:token/verify', async (req, res) => {
     const d = byTok(req, res); if (!d) return;

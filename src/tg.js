@@ -148,6 +148,73 @@ export async function loginVerify(dispatcherId, code, password) {
   }
 }
 
+// ---------- התחברות בלחיצה (QR / קישור tg://login) — בלי קוד ובלי SMS ----------
+const qrSessions = new Map(); // dispatcherId -> state
+
+async function finishLogin(dispatcherId, client, phone) {
+  const me = await client.getMe();
+  const tgBot = await detectDrivebot(client);
+  Dispatchers.update(dispatcherId, {
+    tg_session: client.session.save(),
+    tg_phone: phone || (me.phone ? '+' + me.phone : null),
+    tg_name: [me.firstName, me.lastName].filter(Boolean).join(' ') + (me.username ? ` @${me.username}` : ''),
+    tg_bot: tgBot,
+  });
+  await client.disconnect().catch(() => {});
+  dropClient(dispatcherId);
+  return me;
+}
+
+export function qrStatus(id) {
+  const st = qrSessions.get(id);
+  if (!st) return { status: 'none' };
+  return { status: st.status, url: st.url, hint: st.hint, error: st.error, name: st.name };
+}
+
+export async function qrStart(id) {
+  const cur = qrSessions.get(id);
+  if (cur && ['waiting', 'need_password'].includes(cur.status) && Date.now() - cur.at < 170000) return qrStatus(id);
+  if (cur) cur.abort?.abort();
+  const client = makeClient();
+  await client.connect();
+  const ctrl = new AbortController();
+  const st = { status: 'waiting', at: Date.now(), abort: ctrl, url: null };
+  qrSessions.set(id, st);
+  const firstUrl = new Promise(r => { st._gotUrl = r; });
+  setTimeout(() => { if (st.status === 'waiting') { st.status = 'expired'; ctrl.abort(); client.disconnect().catch(() => {}); } }, 180000);
+  client.signInUserWithQrCode({ apiId: API_ID, apiHash: API_HASH }, {
+    qrCode: async c => { st.url = `tg://login?token=${Buffer.from(c.token).toString('base64url')}`; st._gotUrl?.(); },
+    password: async hint => {
+      st.status = 'need_password'; st.hint = hint || '';
+      return new Promise(r => { st.pwResolve = r; });
+    },
+    onError: async e => {
+      const m = e.errorMessage || e.message;
+      if (m === 'PASSWORD_HASH_INVALID') { st.error = 'סיסמה שגויה, נסה שוב'; st.status = 'need_password'; return false; }
+      st.error = m; return true;
+    },
+    abortSignal: ctrl.signal,
+  }).then(async () => {
+    const me = await finishLogin(id, client);
+    st.status = 'done'; st.name = me.firstName;
+    console.log('qr login ok', id);
+  }).catch(e => {
+    if (st.status !== 'expired') { st.status = 'error'; st.error = st.error || e.errorMessage || e.message; }
+    console.log('qr login err', id, st.error);
+    client.disconnect().catch(() => {});
+  });
+  await Promise.race([firstUrl, sleep(8000)]);
+  return qrStatus(id);
+}
+
+export function qrPassword(id, password) {
+  const st = qrSessions.get(id);
+  if (!st?.pwResolve) throw new Error('אין בקשת סיסמה פתוחה');
+  st.error = null; st.status = 'checking';
+  const r = st.pwResolve; st.pwResolve = null; r(password);
+  return { ok: true };
+}
+
 // לכל סדרן יש דרייבוט משלו (נוצר ע"י @prod_drivebot), למשל @drivebot_1p8rmx_bot.
 // מחפשים אותו בצ'אטים של החשבון: בוט בשם drivebot_XXXX_bot (לא dispatch / prod), הכי עדכני.
 const RE_DRIVEBOT = /^drivebot_[a-z0-9]+_bot$/i;
