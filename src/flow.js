@@ -192,7 +192,13 @@ async function runRideBody(rideId, ride) {
         }
       }
     }
-    if (/BOT_ACCESS_RESTRICTED/.test(raw) && d && !Dispatchers.byId(d.id)?.tg_bot) {
+    const dead = /USER_DEACTIVATED|deleted by the user|AUTH_KEY_UNREGISTERED|SESSION_REVOKED|AUTH_KEY_DUPLICATED|SESSION_EXPIRED/i.test(raw + ' ' + (e.message || ''));
+    if (dead && d) {
+      // החיבור לטלגרם כבר לא תקף (החשבון נמחק / הסשן נותק מהטלפון) — מנקים ושולחים קישור להתחבר מחדש
+      e.message = 'החיבור לטלגרם שלך כבר לא תקף (החשבון נמחק או שהחיבור נותק מהטלפון). שלחתי לך בפרטי קישור להתחבר מחדש';
+      await logout(d.id).catch(() => {});
+      await notify.dm?.(d, `שלום ${d.name},\nהחיבור של הטלגרם שלך למערכת התנתק, ולכן הנסיעות לא תועדו.\nהתחבר מחדש עם החשבון שבו אתה עובד בדרייבוט:\n${(process.env.PUBLIC_URL || '').replace(/\/$/, '')}/c/${d.token}`);
+    } else if (/BOT_ACCESS_RESTRICTED/.test(raw) && d && !Dispatchers.byId(d.id)?.tg_bot) {
       // חובר חשבון טלגרם בלי דרייבוט — מנתקים ושולחים לו קישור להתחבר עם החשבון הנכון
       e.message = 'בחשבון הטלגרם שחיברת אין דרייבוט — כנראה חיברת חשבון אחר. ניתקתי אותו ושלחתי לך בפרטי קישור להתחבר עם החשבון שבו אתה עובד בדרייבוט';
       await logout(d.id).catch(() => {});

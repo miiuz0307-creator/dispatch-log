@@ -200,7 +200,7 @@ export async function qrStart(id) {
     console.log('qr login ok', id);
   }).catch(e => {
     if (st.status !== 'expired') { st.status = 'error'; st.error = st.error || e.errorMessage || e.message; }
-    console.log('qr login err', id, st.error);
+    console.log('qr login end', id, st.status, st.error || '', e?.errorMessage || e?.message || '');
     client.disconnect().catch(() => {});
   });
   await Promise.race([firstUrl, sleep(8000)]);
