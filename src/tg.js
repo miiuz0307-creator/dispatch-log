@@ -220,10 +220,14 @@ export function qrPassword(id, password) {
 const RE_DRIVEBOT = /^drivebot_[a-z0-9]+_bot$/i;
 export async function detectDrivebot(client) {
   try {
-    const dialogs = await client.getDialogs({ limit: 300 });
-    const bots = dialogs.filter(x => x.entity?.bot && RE_DRIVEBOT.test(x.entity.username || ''));
-    console.log('detectDrivebot', bots.map(x => x.entity.username).join(','));
-    return bots[0]?.entity.username || null; // הדיאלוגים ממוינים מהעדכני לישן
+    const dialogs = await client.getDialogs({ limit: 400 });
+    const bots = dialogs.filter(x => x.entity?.bot).map(x => ({ u: x.entity.username || '', n: x.entity.firstName || '' }));
+    const exact = bots.filter(b => RE_DRIVEBOT.test(b.u));
+    // גיבוי: בוט ששמו "דרייבוט" / username עם drivebot (לא עדכונים / סדרן / prod)
+    const loose = bots.filter(b => (/drivebot/i.test(b.u) || /^דרייבוט\s*$/.test(b.n.trim())) && !/prod_drivebot|dispatch|neto/i.test(b.u) && !/עדכונים|סדרן/.test(b.n));
+    const pick = exact[0] || loose[0];
+    console.log('detectDrivebot', pick ? '@' + pick.u : 'NONE', '| bots:', bots.map(b => `${b.n}@${b.u}`).join(', ').slice(0, 600));
+    return pick?.u || null;
   } catch (e) { console.log('detectDrivebot err', e.message); return null; }
 }
 

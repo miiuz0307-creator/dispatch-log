@@ -192,7 +192,8 @@ async function runRideBody(rideId, ride) {
         }
       }
     }
-    if (/BOT_ACCESS_RESTRICTED/.test(raw)) e.message = 'לחשבון הטלגרם שלך אין גישה לדרייבוט (הבוט פתוח רק למשתמשים מאושרים)';
+    if (/BOT_ACCESS_RESTRICTED/.test(raw) && d && !Dispatchers.byId(d.id)?.tg_bot) e.message = 'בחשבון הטלגרם שחיברת לא נמצא דרייבוט. כנראה חיברת חשבון טלגרם אחר מזה שבו אתה עובד בדרייבוט — צריך להתנתק ולהתחבר עם החשבון הנכון';
+    else if (/BOT_ACCESS_RESTRICTED/.test(raw)) e.message = 'לחשבון הטלגרם שלך אין גישה לדרייבוט (הבוט פתוח רק למשתמשים מאושרים)';
     else if (/USER_IS_BLOCKED|YOU_BLOCKED_USER/.test(raw)) e.message = 'הדרייבוט חסום בחשבון הטלגרם שלך';
     else if (/FLOOD_WAIT/.test(raw)) e.message = 'טלגרם ביקש להאט — נסה שוב בעוד כמה דקות';
     const detail = e.botText ? `\nהבוט כתב: ${e.botText.slice(0, 300)}` : '';
