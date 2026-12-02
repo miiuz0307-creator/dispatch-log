@@ -98,6 +98,8 @@ async function runRideBody(rideId, ride) {
     } else if (last && /לביטול שלח:?\s*ביטול/.test(last.text)) {
       await conv.send('ביטול');
       await conv.waitAny('ביטול', 8000).catch(() => {});
+    } else if (last && /לתיקון המחיר|מה מחיר הנסיעה/.test(last.text) && hasButton(last, /המחיר/)) {
+      throw new Error('בדרייבוט שלך יש נסיעה קודמת שמחכה לאישור מחיר. קודם סיים אותה (השב *לחייב X* על הודעת השגיאה שלה, או לחץ על המחיר בדרייבוט), ואז השב כאן *שוב*');
     }
 
     // 1. פתיחת פרסום נסיעה
@@ -142,7 +144,7 @@ async function runRideBody(rideId, ride) {
           setTimeout(() => resolve(null), FIX_TIMEOUT);
         });
         waitingFix.delete(rideId);
-        if (want == null) throw new Error('לא התקבל מחיר בזמן — הנסיעה לא תועדה, יש להשלים ידנית בדרייבוט');
+        if (want == null) { const er = new Error('לא התקבל מחיר בזמן — הנסיעה נשארה פתוחה בדרייבוט (בשלב המחיר). השב על ההודעה *לחייב X* כדי לסיים אותה'); er.priceTimeout = true; throw er; }
         Rides.update(rideId, { status: 'running' });
       }
 
@@ -211,14 +213,55 @@ async function runRideBody(rideId, ride) {
     Rides.update(rideId, { status: 'failed', error: e.message + detail });
     L(`❌ ${e.message}${detail.replace(/\n/g, ' ')}`);
     await react(ride, '❌');
-    const msgId = await notify.reply(ride, `❌ ${tag}לא תועד: ${e.message}\nלתיקון: השב על ההודעה *לחייב X* או *שוב*`);
+    const msgId = await notify.reply(ride, e.priceTimeout ? `⏰ ${tag}${e.message}` : `❌ ${tag}לא תועד: ${e.message}\nלתיקון: השב על ההודעה *לחייב X* או *שוב*`);
     if (msgId) Rides.update(rideId, { error_msg_id: msgId });
   }
 }
 
 // מקבל הודעת ריפליי מהקבוצה על נסיעה קיימת
+// השלמת נסיעה שנתקעה בשלב המחיר: שולחים את המחיר לדרייבוט ומאשרים
+async function finishPrice(rideId, price) {
+  const ride = Rides.byId(rideId);
+  const d = Dispatchers.byId(ride.dispatcher_id);
+  const L = line => log(rideId, line);
+  Rides.update(rideId, { status: 'running', error: null });
+  try {
+    const conv = await openConversation(d, L);
+    const last = await conv.lastBotMessage();
+    if (!last || !/לתיקון המחיר|מה מחיר הנסיעה|מחיר הנסיעה שזוהה/.test(last.text)) throw new Error('הנסיעה כבר לא מחכה למחיר בדרייבוט — יש לבדוק ידנית');
+    const botPrice = Number((last.text.match(/שזוהה\s*:?\s*(\d+)/) || [])[1]) || null;
+    let pe = last;
+    if (botPrice === price && hasButton(last, RE_PRICE_BTN)) await conv.click(last, t => RE_PRICE_BTN.test(t), 'אישור מחיר');
+    else {
+      await conv.send(String(price));
+      pe = await conv.waitFor(e => hasButton(e, RE_PRICE_BTN) || RE_DONE.test(e.text), 'עדכון מחיר');
+      if (!RE_DONE.test(pe.text) || hasButton(pe, RE_PRICE_BTN)) {
+        const ok = buttonTexts(pe).find(t => RE_PRICE_BTN.test(t) && t.includes(String(price)));
+        if (!ok) throw new Error(`הבוט לא קיבל את המחיר ${price}`);
+        await conv.click(pe, t => t === ok, 'אישור מחיר');
+      }
+    }
+    pe = await conv.waitFor(e => RE_DONE.test(e.text), 'אישור תיעוד');
+    const chargeId = (pe.text.match(/מזהה חיוב\s*:?\s*(\d+)/) || [])[1] || null;
+    Rides.update(rideId, { status: 'done', price, charge_id: chargeId });
+    L(`✅ תועד אחרי תיקון מחיר (${price})`);
+    await notify.react(ride, '✅');
+    await human(1500, 2500); await notify.remove(Rides.byId(rideId));
+  } catch (e) {
+    Rides.update(rideId, { status: 'failed', error: e.message });
+    L(`❌ ${e.message}`);
+    await notify.reply(ride, `❌ לא תועד: ${e.message}`);
+  }
+}
+
 export function handleReply(ride, text) {
   const m = text.match(/לחייב\s*:?\s*(\d{1,4})/);
+  if (ride.status === 'failed' && m && /לא התקבל מחיר בזמן/.test(ride.error || '')) {
+    const key = ride.dispatcher_id;
+    const prev = queues.get(key) || Promise.resolve();
+    queues.set(key, prev.then(() => finishPrice(ride.id, Number(m[1]))).catch(() => {}));
+    return true;
+  }
   if (ride.status === 'awaiting_price' && m) return provideFix(ride.id, Number(m[1]));
   if (ride.status === 'failed' && (m || /^\s*שוב\s*$/.test(text))) {
     const raw = m ? `${ride.raw.replace(/לחייב\s*:?\s*\d+/g, '')}\nלחייב ${m[1]}` : ride.raw;
