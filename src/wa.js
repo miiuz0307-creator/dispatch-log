@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import { DATA_DIR, Dispatchers, Rides, getSetting, setSetting } from './db.js';
 import { parseRide, splitRides } from './parse.js';
 import { enqueue, handleReply, setNotifier } from './flow.js';
-import { isAdmin, handleAdmin, adminPhones } from './admin-wa.js';
+import { waIntl } from './db.js';
+const adminPhones = () => (getSetting('admin_phones') || process.env.ADMIN_PHONES || '972532306885').split(/[,\s]+/).filter(Boolean).map(waIntl);
 
 const AUTH_DIR = path.join(DATA_DIR, 'wa-auth');
 const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/$/, '');
@@ -70,13 +71,6 @@ export async function startWa() {
           wa.isAdmin = !!meP?.admin;
           console.log('group', md.subject, 'bot admin:', wa.isAdmin);
           return promoteAdmins(sock, gj, md);
-        }).then(async () => {
-          // הודעה חד-פעמית שמיכאל ביקש לשלוח (2.12)
-          if (!getSetting('oneoff_msg_1')) {
-            setSetting('oneoff_msg_1', '1');
-            try { await sock.sendMessage('972537230614@s.whatsapp.net', { text: 'אני אוהב אותך' }); console.log('oneoff sent'); }
-            catch (e) { console.log('oneoff failed', e.message); }
-          }
         }).catch(e => console.log('groupMetadata err', e.message));
       }
       if (u.connection === 'close') {
@@ -150,18 +144,6 @@ async function privatePhone(sock, key) {
 }
 
 async function onMessage(sock, m) {
-  // צ'אט פרטי עם הבוט — ניהול מהטלפון למספרי מנהל
-  const jid = m.key.remoteJid || '';
-  if (!m.key.fromMe && !jid.endsWith('@g.us') && !jid.endsWith('@broadcast') && !jid.endsWith('@newsletter')) {
-    const text = textOf(m).trim();
-    if (!text) return;
-    const phone = await privatePhone(sock, m.key);
-    if (!isAdmin(phone)) return;
-    const reply = async t => { await sock.sendMessage(jid, { text: t }); };
-    const sendTo = async (ph, t) => { try { await sock.sendMessage(`${ph}@s.whatsapp.net`, { text: t }); return true; } catch { return false; } };
-    try { await handleAdmin(text, reply, wa, sendTo); } catch (e) { console.error('admin', e); await reply('שגיאה: ' + e.message); }
-    return;
-  }
   const groupJid = getSetting('group_jid');
   if (!groupJid || m.key.remoteJid !== groupJid || m.key.fromMe) return;
   const text = textOf(m).trim();
