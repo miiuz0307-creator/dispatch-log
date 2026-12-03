@@ -103,8 +103,10 @@ export async function startWa() {
     });
 
     sock.ev.on('messages.upsert', async ({ messages, type }) => {
-      if (type !== 'notify') return;
-      for (const m of messages) {
+      console.log('upsert', type, messages.length, messages.map(x => `${(x.key.remoteJid || '').slice(-12)}:${x.messageStubType || (x.message ? Object.keys(x.message)[0] : 'none')}`).join(' ').slice(0, 300));
+      // גם 'append' (הודעות שהגיעו באיחור / אחרי פענוח חוזר) — אם הן מה-10 דקות האחרונות
+      const fresh = x => type === 'notify' || (Date.now() / 1000 - Number(x.messageTimestamp || 0) < 600);
+      for (const m of messages.filter(fresh)) {
         try { await onMessage(sock, m); } catch (e) { console.error('onMessage', e); }
       }
     });
