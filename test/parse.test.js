@@ -105,3 +105,8 @@ t('נהג עם מספר אמריקאי', () => {
 t('אמריקאי עם מקפים', () => assert.equal(parseRide('ים בב 220ש\n0548459917\n+1 347-555-9876').driverPhone, '+13475559876'));
 t('ק + אמריקאי', () => assert.equal(parseRide('ים בב 220ש\n0548459917\nק +1 347 555 9876').driverPhone, '+13475559876'));
 t('ישראלי עם +972 לא נהיה בינלאומי', () => assert.equal(parseRide('א ב 100ש\n0501234567\n+972 52-974-2388').driverPhone, '0529742388'));
+
+t('אמריקאי בלי +1', () => assert.equal(parseRide('ים בב 220ש\n0548459917\n(718) 555-1234').driverPhone, '+17185551234'));
+t('אמריקאי 10 ספרות רצוף', () => assert.equal(parseRide('ים בב 220ש\n0548459917\n7185551234').driverPhone, '+17185551234'));
+t('אמריקאי 1-718', () => assert.equal(parseRide('ים בב 220ש\n0548459917\n1-718-555-1234').driverPhone, '+17185551234'));
+t('ישראלי רגיל לא נפגע', () => { const p = parseRide('ים בב 220ש\n0548459917\n0527654321'); assert.equal(p.customerPhone, '0548459917'); assert.equal(p.driverPhone, '0527654321'); });

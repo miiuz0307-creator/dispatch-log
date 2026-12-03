@@ -215,6 +215,7 @@ async function onMessage(sock, m) {
     ride_text: p.rideText, customer_phone: p.customerPhone, driver_phone: p.driverPhone, price: null };
 
   const fail = async (error, reply) => {
+    console.log('rejected', error, phone || '?', JSON.stringify(text.slice(0, 160)));
     Rides.create({ ...base, dispatcher_id: d?.id || null, status: 'rejected', error });
     await react(m.key, '❌');
     await sendText(reply, m);

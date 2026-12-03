@@ -2,13 +2,16 @@
 // מבנה: שורות טקסט (מסלול/מחיר/כתובת), טלפון לקוח (הראשון), טלפון נהג (האחרון), ואופציונלי "לחייב 50"
 
 // ישראלי (05x / 972) או בינלאומי (+1 718-555-1234, +44 ..., 001...)
-const PHONE_RE = /(?:\+?972[\s-]?|(?<!\d)0)(?:[57]\d(?:[\s-]?\d){7}|[2-489](?:[\s-]?\d){7})(?!\d)|(?:\+|(?<!\d)00)(?!972)[1-9][\d\s\-().]{6,18}\d/g;
+const PHONE_RE = /(?:\+?972[\s-]?|(?<!\d)0)(?:[57]\d(?:[\s-]?\d){7}|[2-489](?:[\s-]?\d){7})(?!\d)|(?:\+|(?<!\d)00)(?!972)[1-9][\d\s\-().]{6,18}\d|(?<![\d+])(?:1[\s\-.]?)?\(?[2-9]\d{2}\)?[\s\-.]?[2-9]\d{2}[\s\-.]?\d{4}(?!\d)/g;
 
 export function normalizePhone(raw) {
   const r = String(raw).trim();
   const intl = r.startsWith('+') ? r.slice(1) : r.startsWith('00') ? r.slice(2) : null;
   if (intl !== null && !intl.replace(/\D/g, '').startsWith('972')) return '+' + intl.replace(/\D/g, '');
   let d = r.replace(/\D/g, '');
+  // מספר אמריקאי בלי +1: (718) 555-1234 / 718-555-1234 / 1 718 555 1234
+  if (!r.startsWith('0') && /^[2-9]\d{9}$/.test(d)) return '+1' + d;
+  if (/^1[2-9]\d{9}$/.test(d) && !r.startsWith('0')) return '+' + d;
   if (d.startsWith('972')) d = '0' + d.slice(3);
   if (!d.startsWith('0')) d = '0' + d;
   return d;
