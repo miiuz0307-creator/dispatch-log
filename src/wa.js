@@ -12,6 +12,11 @@ const adminPhones = () => (getSetting('admin_phones') || process.env.ADMIN_PHONE
 const AUTH_DIR = path.join(DATA_DIR, 'wa-auth');
 const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/$/, '');
 
+// מטמון פשוט לניסיונות חוזרים + הודעות שהבוט שלח (כדי לשלוח שוב כשמבקשים)
+const retryMap = new Map();
+const retryCache = { get: k => retryMap.get(k), set: (k, v) => { retryMap.set(k, v); if (retryMap.size > 5000) retryMap.delete(retryMap.keys().next().value); }, del: k => retryMap.delete(k), flushAll: () => retryMap.clear() };
+const sentStore = new Map();
+
 export const wa = { sock: null, status: 'disconnected', qr: null, pairingCode: null, me: null };
 let pairingPhone = null;
 let starting = false;
@@ -42,6 +47,15 @@ export async function startWa() {
   starting = true;
   try {
     fs.mkdirSync(AUTH_DIR, { recursive: true });
+    // ניקוי חד-פעמי של מפתחות הצפנה פגומים (Bad MAC) — נשמר creds.json, החיבור לא מתנתק
+    if (!getSetting('wa_sess_reset_2')) {
+      let n = 0;
+      for (const f of fs.readdirSync(AUTH_DIR)) {
+        if (/^(session-|sender-key-|sender-key-memory-)/.test(f)) { fs.rmSync(path.join(AUTH_DIR, f), { force: true }); n++; }
+      }
+      setSetting('wa_sess_reset_2', '1');
+      console.log('wa sessions reset', n);
+    }
     const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
     // live WhatsApp Web version first – WhatsApp rejects old versions with 405
     const web = await fetchLatestWaWebVersion({}).catch(() => null);
@@ -49,6 +63,9 @@ export async function startWa() {
     const sock = makeWASocket({
       version, auth: state, logger: pino({ level: 'silent' }),
       browser: Browsers.ubuntu('Chrome'), markOnlineOnConnect: false, syncFullHistory: false,
+      // ניסיונות חוזרים לפענוח הודעות שנכשלו (מונע הודעות "אבודות")
+      msgRetryCounterCache: retryCache,
+      getMessage: async key => sentStore.get(key.id),
     });
     wa.sock = sock;
     wa.status = 'connecting';
@@ -172,8 +189,9 @@ async function onMessage(sock, m) {
   const groupJid = getSetting('group_jid');
   if (!groupJid || m.key.remoteJid !== groupJid || m.key.fromMe) return;
   const text = textOf(m).trim();
-  if (!text) return;
+  if (!text) { if (m.messageStubType || !m.message) console.log('group msg without content (decrypt?)', m.key.id, m.messageStubType || ''); return; }
   const phone = await senderPhone(sock, m.key);
+  console.log('group msg', m.key.id, phone || 'unresolved', text.split('\n')[0].slice(0, 40));
 
   // ריפליי על נסיעה קיימת (תיקון מחיר / שוב)
   const quotedId = m.message?.extendedTextMessage?.contextInfo?.stanzaId;
@@ -264,6 +282,7 @@ async function sendText(text, quotedMsg) {
   const jid = getSetting('group_jid');
   try {
     const sent = await wa.sock?.sendMessage(jid, { text }, quotedMsg ? { quoted: quotedMsg } : {});
+    if (sent?.key?.id) { sentStore.set(sent.key.id, sent.message); if (sentStore.size > 2000) sentStore.delete(sentStore.keys().next().value); }
     return sent?.key?.id || null;
   } catch { return null; }
 }
