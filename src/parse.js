@@ -1,16 +1,21 @@
 // פענוח הודעת נסיעה מקבוצת "מי קיבל"
 // מבנה: שורות טקסט (מסלול/מחיר/כתובת), טלפון לקוח (הראשון), טלפון נהג (האחרון), ואופציונלי "לחייב 50"
 
-const PHONE_RE = /(?:\+?972[\s-]?|(?<!\d)0)(?:[57]\d(?:[\s-]?\d){7}|[2-489](?:[\s-]?\d){7})(?!\d)/g;
+// ישראלי (05x / 972) או בינלאומי (+1 718-555-1234, +44 ..., 001...)
+const PHONE_RE = /(?:\+?972[\s-]?|(?<!\d)0)(?:[57]\d(?:[\s-]?\d){7}|[2-489](?:[\s-]?\d){7})(?!\d)|(?:\+|(?<!\d)00)(?!972)[1-9][\d\s\-().]{6,18}\d/g;
 
 export function normalizePhone(raw) {
-  let d = String(raw).replace(/\D/g, '');
+  const r = String(raw).trim();
+  const intl = r.startsWith('+') ? r.slice(1) : r.startsWith('00') ? r.slice(2) : null;
+  if (intl !== null && !intl.replace(/\D/g, '').startsWith('972')) return '+' + intl.replace(/\D/g, '');
+  let d = r.replace(/\D/g, '');
   if (d.startsWith('972')) d = '0' + d.slice(3);
   if (!d.startsWith('0')) d = '0' + d;
   return d;
 }
 
 export function isValidIsraeliPhone(p) {
+  if (/^\+[1-9]\d{7,14}$/.test(p)) return true; // מספר בינלאומי (למשל אמריקאי)
   return /^05\d{8}$/.test(p) || /^0[2-489]\d{7}$/.test(p) || /^07\d{8}$/.test(p);
 }
 

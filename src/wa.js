@@ -131,14 +131,12 @@ async function groupMeta(sock, jid, force = false) {
   return md;
 }
 
-// סדרן שלא ברשימה — מוסיפים אוטומטית (כל מי שבקבוצה הוא סדרן)
+// חיפוש סדרן לפי מספר (בלי הוספה אוטומטית)
 function ensureDispatcher(phone, pushName) {
   let d = Dispatchers.byWa(phone);
   if (d) return d;
-  try { Dispatchers.add(pushName || ('סדרן ' + phone.replace(/^972/, '0')), phone); } catch {}
-  d = Dispatchers.byWa(phone);
-  if (d) console.log('dispatcher auto-added', d.id, d.name, phone);
-  return d;
+  console.log('not a dispatcher', phone, pushName || '');
+  return null;
 }
 
 // מספרי המנהל (ADMIN_PHONES) מקבלים ניהול בקבוצת "מי קיבל"
@@ -204,7 +202,7 @@ async function onMessage(sock, m) {
     await sendText(reply, m);
   };
 
-  if (!d) return fail('לא זוהה', '❌ לא הצלחתי לזהות את המספר שלך. נסה לשלוח שוב בעוד דקה');
+  if (!d) return fail('לא סדרן', '❌ המספר שלך לא רשום כסדרן במערכת');
   if (!d.active) return fail('סדרן חסום', '❌ אין לך הרשאה לתעד נסיעות');
   if (p.error === 'missing_phone') return fail('חסר טלפון', '❌ חסר טלפון: צריך טלפון לקוח ובסוף טלפון נהג');
   if (p.error === 'missing_text') return fail('חסר טקסט', '❌ חסר טקסט הנסיעה');
@@ -224,7 +222,7 @@ const MAX_BATCH = Number(process.env.MAX_BATCH || 150);
 // רשימה של כמה נסיעות בהודעה אחת — רצות אחת אחרי השנייה
 async function onBatch(sock, m, phone, parts) {
   const d = phone ? ensureDispatcher(phone, m.pushName) : null;
-  if (!d) { await react(m.key, '❌'); return sendText('❌ לא הצלחתי לזהות את המספר שלך. נסה לשלוח שוב בעוד דקה', m); }
+  if (!d) { await react(m.key, '❌'); return sendText('❌ המספר שלך לא רשום כסדרן במערכת', m); }
   if (!d.active) { await react(m.key, '❌'); return sendText('❌ אין לך הרשאה לתעד נסיעות', m); }
   if (!d.tg_session) {
     await react(m.key, '❌');

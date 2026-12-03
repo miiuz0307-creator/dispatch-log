@@ -95,3 +95,13 @@ t('15 דק בב אלעד 160', () => assert.equal(botPriceIsSafe(parseRide('15 �
 t('מספר קטן נוסף לא מפריע', () => assert.equal(botPriceIsSafe(parseRide('בב ים 220 3 נוסעים\n0501234567\n0527654321'), 220), true));
 t('שני מחירים אפשריים — שואלים', () => assert.equal(botPriceIsSafe(parseRide('בב ים 220 או 250\n0501234567\n0527654321'), 220), false));
 t('רחוב 600 עדיין לא', () => assert.equal(botPriceIsSafe(parseRide('בני ברק רחוב 600 לאשדוד\n0501234567\n0527654321'), 600), false));
+
+t('נהג עם מספר אמריקאי', () => {
+  const p = parseRide('ים בב 220ש\n0548459917\n+1 (718) 555-1234');
+  assert.equal(p.error, null);
+  assert.equal(p.customerPhone, '0548459917');
+  assert.equal(p.driverPhone, '+17185551234');
+});
+t('אמריקאי עם מקפים', () => assert.equal(parseRide('ים בב 220ש\n0548459917\n+1 347-555-9876').driverPhone, '+13475559876'));
+t('ק + אמריקאי', () => assert.equal(parseRide('ים בב 220ש\n0548459917\nק +1 347 555 9876').driverPhone, '+13475559876'));
+t('ישראלי עם +972 לא נהיה בינלאומי', () => assert.equal(parseRide('א ב 100ש\n0501234567\n+972 52-974-2388').driverPhone, '0529742388'));
