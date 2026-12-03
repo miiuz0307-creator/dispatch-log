@@ -110,8 +110,35 @@ async function senderPhone(sock, key) {
       const pn = await sock.signalRepository?.lidMapping?.getPNForLID(lid);
       if (pn) return pn.split('@')[0].split(':')[0];
     } catch {}
+    // גיבוי: רשימת המשתתפים בקבוצה כוללת את המספר של כל LID
+    try {
+      let md = await groupMeta(sock, key.remoteJid);
+      let p = md?.participants.find(x => x.id === lid || x.lid === lid);
+      if (!p) { md = await groupMeta(sock, key.remoteJid, true); p = md?.participants.find(x => x.id === lid || x.lid === lid); }
+      const pn = p?.phoneNumber || p?.jid || (p?.id?.endsWith('@s.whatsapp.net') ? p.id : null);
+      if (pn) return pn.split('@')[0].split(':')[0];
+    } catch {}
   }
   return null;
+}
+
+// מטמון קצר של פרטי הקבוצה
+let metaCache = { at: 0, jid: null, md: null };
+async function groupMeta(sock, jid, force = false) {
+  if (!force && metaCache.jid === jid && Date.now() - metaCache.at < 5 * 60 * 1000) return metaCache.md;
+  const md = await sock.groupMetadata(jid);
+  metaCache = { at: Date.now(), jid, md };
+  return md;
+}
+
+// סדרן שלא ברשימה — מוסיפים אוטומטית (כל מי שבקבוצה הוא סדרן)
+function ensureDispatcher(phone, pushName) {
+  let d = Dispatchers.byWa(phone);
+  if (d) return d;
+  try { Dispatchers.add(pushName || ('סדרן ' + phone.replace(/^972/, '0')), phone); } catch {}
+  d = Dispatchers.byWa(phone);
+  if (d) console.log('dispatcher auto-added', d.id, d.name, phone);
+  return d;
 }
 
 // מספרי המנהל (ADMIN_PHONES) מקבלים ניהול בקבוצת "מי קיבל"
@@ -166,7 +193,8 @@ async function onMessage(sock, m) {
   const p = parseRide(text);
   if (p.error === 'no_phones') return; // שיחה רגילה — מתעלמים
 
-  const d = phone ? Dispatchers.byWa(phone) : null;
+  if (!phone) console.log('sender unresolved', JSON.stringify(m.key));
+  const d = phone ? ensureDispatcher(phone, m.pushName) : null;
   const base = { wa_msg_id: m.key.id, wa_key: JSON.stringify(m.key), sender_phone: phone, raw: text,
     ride_text: p.rideText, customer_phone: p.customerPhone, driver_phone: p.driverPhone, price: null };
 
@@ -176,7 +204,7 @@ async function onMessage(sock, m) {
     await sendText(reply, m);
   };
 
-  if (!d) return fail('לא סדרן', '❌ המספר שלך לא רשום כסדרן במערכת');
+  if (!d) return fail('לא זוהה', '❌ לא הצלחתי לזהות את המספר שלך. נסה לשלוח שוב בעוד דקה');
   if (!d.active) return fail('סדרן חסום', '❌ אין לך הרשאה לתעד נסיעות');
   if (p.error === 'missing_phone') return fail('חסר טלפון', '❌ חסר טלפון: צריך טלפון לקוח ובסוף טלפון נהג');
   if (p.error === 'missing_text') return fail('חסר טקסט', '❌ חסר טקסט הנסיעה');
@@ -195,8 +223,8 @@ const MAX_BATCH = Number(process.env.MAX_BATCH || 150);
 
 // רשימה של כמה נסיעות בהודעה אחת — רצות אחת אחרי השנייה
 async function onBatch(sock, m, phone, parts) {
-  const d = phone ? Dispatchers.byWa(phone) : null;
-  if (!d) { await react(m.key, '❌'); return sendText('❌ המספר שלך לא רשום כסדרן במערכת', m); }
+  const d = phone ? ensureDispatcher(phone, m.pushName) : null;
+  if (!d) { await react(m.key, '❌'); return sendText('❌ לא הצלחתי לזהות את המספר שלך. נסה לשלוח שוב בעוד דקה', m); }
   if (!d.active) { await react(m.key, '❌'); return sendText('❌ אין לך הרשאה לתעד נסיעות', m); }
   if (!d.tg_session) {
     await react(m.key, '❌');
