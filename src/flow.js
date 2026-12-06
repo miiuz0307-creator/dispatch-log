@@ -3,7 +3,7 @@ import { Rides, Dispatchers, getSetting, setSetting } from './db.js';
 
 // שורה קבועה שמתווספת מתחת לטקסט של כל נסיעה (למשל "קיבל מיאיר")
 export const rideSuffix = () => (getSetting('ride_suffix') ?? process.env.RIDE_SUFFIX ?? '').trim();
-import { openConversation, hasButton, buttonTexts, diagnose, human, dropClient, logout } from './tg.js';
+import { openConversation, hasButton, buttonTexts, diagnose, human, dropClient, logout, detectDrivebot } from './tg.js';
 import { parseRide, desiredPrice, botPriceIsSafe } from './parse.js';
 
 const FIX_TIMEOUT = Number(process.env.FIX_TIMEOUT_MIN || 10) * 60 * 1000;
@@ -104,7 +104,22 @@ async function runRideBody(rideId, ride) {
 
     // 1. פתיחת פרסום נסיעה
     await conv.send('נ');
-    const e1 = await conv.waitFor(e => /לפרסום|הטקסט/.test(e.text), 'פתיחת נסיעה');
+    const e1 = await conv.waitFor(e => /לפרסום|הטקסט|מתבצע מהדרייבוט|מהדרייבוט סדרן/.test(e.text), 'פתיחת נסיעה');
+    if (/מתבצע מהדרייבוט|מהדרייבוט סדרן/.test(e1.text) && !/לפרסום:/.test(e1.text)) {
+      // זה דרייבוט "לייט" (לנהגים) — עוברים לדרייבוט הסדרן של אותו חשבון ומנסים שוב
+      const urlBot = (e1.msg?.replyMarkup?.rows || []).flatMap(r => r.buttons || []).map(b => String(b.url || '')).map(u => (u.match(/t\.me\/([A-Za-z0-9_]+bot)/i) || [])[1]).find(Boolean);
+      const bad = JSON.parse(getSetting('bad_bots:' + d.id) || '[]');
+      bad.push(d.tg_bot || conv.c.bot.username);
+      setSetting('bad_bots:' + d.id, JSON.stringify([...new Set(bad)]));
+      const next = urlBot && !bad.includes(urlBot) ? urlBot : await detectDrivebot(conv.c.client, bad);
+      if (next && !ride._retried) {
+        Dispatchers.update(d.id, { tg_bot: next }); dropClient(d.id);
+        L(`הבוט @${bad[bad.length - 1]} לא מפרסם — עובר ל-@${next}`);
+        Rides.update(rideId, { status: 'queued', error: null });
+        return runRideBody(rideId, { ...Rides.byId(rideId), _retried: true });
+      }
+      throw new Error('הדרייבוט שבחשבון שלך לא מאפשר פרסום נסיעות (דרייבוט לנהגים). צריך להתחבר עם החשבון שיש בו "דרייבוט סדרן"');
+    }
     const rideNo = (e1.text.match(/(\d{6,})/) || [])[1] || null;
     if (rideNo) Rides.update(rideId, { tg_ride_no: rideNo });
 

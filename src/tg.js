@@ -218,14 +218,18 @@ export function qrPassword(id, password) {
 // לכל סדרן יש דרייבוט משלו (נוצר ע"י @prod_drivebot), למשל @drivebot_1p8rmx_bot.
 // מחפשים אותו בצ'אטים של החשבון: בוט בשם drivebot_XXXX_bot (לא dispatch / prod), הכי עדכני.
 const RE_DRIVEBOT = /^drivebot_[a-z0-9]+_bot$/i;
-export async function detectDrivebot(client) {
+// בוטים שלא מתאימים לסדרן (דרייבוט Lite לנהגים) — לכל סדרן בנפרד, בזיכרון + DB
+export async function detectDrivebot(client, exclude = []) {
   try {
     const dialogs = await client.getDialogs({ limit: 400 });
     const bots = dialogs.filter(x => x.entity?.bot).map(x => ({ u: x.entity.username || '', n: x.entity.firstName || '' }));
     const exact = bots.filter(b => RE_DRIVEBOT.test(b.u));
     // גיבוי: בוט ששמו "דרייבוט" / username עם drivebot (לא עדכונים / סדרן / prod)
     const loose = bots.filter(b => (/drivebot/i.test(b.u) || /^דרייבוט\s*$/.test(b.n.trim())) && !/prod_drivebot|dispatch|neto/i.test(b.u) && !/עדכונים|סדרן/.test(b.n));
-    const pick = exact[0] || loose[0];
+    // "דרייבוט סדרן" (drivebot_dispatch_xxx) — גם הוא מפרסם נסיעות
+    const disp = bots.filter(b => /^drivebot_dispatch_[a-z0-9]+_bot$/i.test(b.u));
+    const ordered = [...exact, ...disp, ...loose].filter(b => !exclude.includes(b.u));
+    const pick = ordered[0];
     console.log('detectDrivebot', pick ? '@' + pick.u : 'NONE', '| bots:', bots.map(b => `${b.n}@${b.u}`).join(', ').slice(0, 600));
     return pick?.u || null;
   } catch (e) { console.log('detectDrivebot err', e.message); return null; }
@@ -263,7 +267,7 @@ async function getConv(d) {
     Dispatchers.update(d.id, { tg_session: null, tg_name: null });
     throw new Error('החיבור לטלגרם של הסדרן נותק — צריך להתחבר מחדש');
   }
-  let botName = d.tg_bot || await detectDrivebot(client);
+  let botName = d.tg_bot || await detectDrivebot(client, JSON.parse(getSetting('bad_bots:' + d.id) || '[]'));
   if (botName && botName !== d.tg_bot) { Dispatchers.update(d.id, { tg_bot: botName }); d.tg_bot = botName; }
   const bot = await client.getEntity(botName || BOT_USERNAME);
   c = { client, bot, events: [], seq: 0, seen: new Set() };
