@@ -111,7 +111,7 @@ async function runRideBody(rideId, ride) {
     } else if (last && /לביטול שלח:?\s*ביטול/.test(last.text)) {
       await conv.send('ביטול');
       await conv.waitAny('ביטול', 8000).catch(() => {});
-    } else if (last && /לתיקון המחיר|מה מחיר הנסיעה/.test(last.text) && hasButton(last, /המחיר/)) {
+    } else if (last && /לתיקון המחיר|מה מחיר הנסיעה/.test(last.text)) {
       throw new Error('בדרייבוט שלך יש נסיעה קודמת שמחכה לאישור מחיר. קודם סיים אותה (השב *לחייב X* על הודעת השגיאה שלה, או לחץ על המחיר בדרייבוט), ואז השב כאן *שוב*');
     }
 
