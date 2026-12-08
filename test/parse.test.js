@@ -110,3 +110,7 @@ t('אמריקאי בלי +1', () => assert.equal(parseRide('ים בב 220ש\n054
 t('אמריקאי 10 ספרות רצוף', () => assert.equal(parseRide('ים בב 220ש\n0548459917\n7185551234').driverPhone, '+17185551234'));
 t('אמריקאי 1-718', () => assert.equal(parseRide('ים בב 220ש\n0548459917\n1-718-555-1234').driverPhone, '+17185551234'));
 t('ישראלי רגיל לא נפגע', () => { const p = parseRide('ים בב 220ש\n0548459917\n0527654321'); assert.equal(p.customerPhone, '0548459917'); assert.equal(p.driverPhone, '0527654321'); });
+
+t('00 = בלי חיוב', () => assert.equal(desiredPrice(parseRide('פ שמש 00\nשדרות האמוראים & נהר הירדן\n0527142983\n+972 50-812-0883')), 0));
+t('100 לא נחשב 00', () => assert.equal(desiredPrice(parseRide('פ שמש 100ש\n0527142983\n0508120883')), 100));
+t('שעה 14:00 לא נחשבת 00', () => assert.equal(desiredPrice(parseRide('14:00 פ שמש 50ש\n0527142983\n0508120883')), 50));

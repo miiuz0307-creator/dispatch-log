@@ -37,6 +37,19 @@ export function provideFix(rideId, price) {
 }
 
 const RE_CLOSE = /סגירת\s*(ה)?נסיעה/;
+const RE_NOCHARGE = /ללא\s*חיוב|בלי\s*חיוב/;
+
+// מחיר 0 ("00"): לוחצים "המשך ללא חיוב" אם יש, אחרת שולחים 0
+async function applyZero(conv, pe) {
+  if (hasButton(pe, RE_NOCHARGE)) { await conv.click(pe, t => RE_NOCHARGE.test(t), 'המשך ללא חיוב'); return; }
+  await conv.send('0');
+  const e = await conv.waitFor(x => hasButton(x, RE_PRICE_BTN) || hasButton(x, RE_NOCHARGE) || RE_DONE.test(x.text), 'מחיר 0');
+  if (RE_DONE.test(e.text) && !hasButton(e, RE_PRICE_BTN)) return;
+  if (hasButton(e, RE_NOCHARGE)) return conv.click(e, t => RE_NOCHARGE.test(t), 'המשך ללא חיוב');
+  const ok = buttonTexts(e).find(t => RE_PRICE_BTN.test(t) && /\b0\b/.test(t));
+  if (!ok) { const err = new Error('הבוט לא קיבל נסיעה בלי חיוב'); err.botText = e.text + '\n[כפתורים: ' + buttonTexts(e).join(' | ') + ']'; throw err; }
+  await conv.click(e, t => t === ok, 'אישור מחיר 0');
+}
 const RE_PRICE_BTN = /המחיר/;
 const RE_DONE = /נשלח|נמכר|מזהה חיוב/;
 
@@ -163,7 +176,9 @@ async function runRideBody(rideId, ride) {
         Rides.update(rideId, { status: 'running' });
       }
 
-      if (botPrice === want && hasButton(pe, RE_PRICE_BTN)) {
+      if (want === 0) {
+        await applyZero(conv, pe);
+      } else if (botPrice === want && hasButton(pe, RE_PRICE_BTN)) {
         await conv.click(pe, t => RE_PRICE_BTN.test(t), 'אישור מחיר');
       } else {
         await conv.send(String(want));
@@ -246,7 +261,8 @@ async function finishPrice(rideId, price) {
     if (!last || !/לתיקון המחיר|מה מחיר הנסיעה|מחיר הנסיעה שזוהה/.test(last.text)) throw new Error('הנסיעה כבר לא מחכה למחיר בדרייבוט — יש לבדוק ידנית');
     const botPrice = Number((last.text.match(/שזוהה\s*:?\s*(\d+)/) || [])[1]) || null;
     let pe = last;
-    if (botPrice === price && hasButton(last, RE_PRICE_BTN)) await conv.click(last, t => RE_PRICE_BTN.test(t), 'אישור מחיר');
+    if (price === 0) await applyZero(conv, last);
+    else if (botPrice === price && hasButton(last, RE_PRICE_BTN)) await conv.click(last, t => RE_PRICE_BTN.test(t), 'אישור מחיר');
     else {
       await conv.send(String(price));
       pe = await conv.waitFor(e => hasButton(e, RE_PRICE_BTN) || RE_DONE.test(e.text), 'עדכון מחיר');

@@ -63,7 +63,9 @@ export function parseRide(raw) {
 
   const rideText = textLines.join('\n');
   const pm = rideText.match(PRICE_RE);
-  const textPrice = pm ? Number(pm[1]) : null;
+  // "00" לבד = נסיעה בלי חיוב (מחיר 0)
+  const zero = /(?<![\d:.])00(?![\d:.])/.test(rideText);
+  const textPrice = pm ? Number(pm[1]) : zero ? 0 : null;
   // כל המספרים בטקסט (לבדיקה אם המחיר שהבוט זיהה הוא חד-משמעי)
   // מספר שבא אחרי מילת כתובת (רחוב 600, בניין 3) לא נחשב מחיר אפשרי — מסומן כ-NaN
   // שעות (17:45) לא נחשבות מספרים במחיר
