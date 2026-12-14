@@ -93,7 +93,7 @@ export async function startWa() {
               new Promise((_, rej) => setTimeout(() => rej(new Error('ping timeout')), 20000)),
             ]);
             // החיבור עונה, אבל אם 20 דקות לא הגיעה אף הודעה חיה — מחדשים ליתר ביטחון
-            if (Date.now() - (wa.lastEvent || 0) > 20 * 60 * 1000) { console.log('watchdog: no events 20m — reconnect'); wa.lastEvent = Date.now(); restart(); }
+            if (Date.now() - (wa.lastEvent || 0) > 6 * 60 * 1000) { console.log('watchdog: no events 6m — reconnect'); wa.lastEvent = Date.now(); restart(); }
           } catch (e) { console.log('watchdog: ping failed — reconnect', e.message); restart(); }
         }, 2 * 60 * 1000);
         const gj = getSetting('group_jid');
