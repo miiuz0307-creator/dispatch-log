@@ -117,6 +117,9 @@ export async function startWa() {
     });
 
     sock.ev.on('messages.upsert', async ({ messages, type }) => {
+      const gjNow = getSetting('group_jid');
+      const mine = messages.filter(x => x.key.remoteJid === gjNow);
+      if (mine.length) console.log('upsert ours', type, mine.length, mine.map(x => `${x.messageStubType || (x.message ? Object.keys(x.message)[0] : 'none')}@${Math.round(Date.now() / 1000 - Number(x.messageTimestamp || 0))}s`).join(' '));
       console.log('upsert', type, messages.length, messages.map(x => `${(x.key.remoteJid || '').slice(-12)}:${x.messageStubType || (x.message ? Object.keys(x.message)[0] : 'none')}`).join(' ').slice(0, 300));
       // גם 'append' (הודעות שהגיעו באיחור / אחרי פענוח חוזר) — אם הן מה-10 דקות האחרונות
       const fresh = x => type === 'notify' || (Date.now() / 1000 - Number(x.messageTimestamp || 0) < 3 * 3600);
