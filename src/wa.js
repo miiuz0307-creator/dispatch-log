@@ -65,6 +65,13 @@ export async function startWa() {
       browser: Browsers.ubuntu('Chrome'), markOnlineOnConnect: false, syncFullHistory: false,
       // ניסיונות חוזרים לפענוח הודעות שנכשלו (מונע הודעות "אבודות")
       msgRetryCounterCache: retryCache,
+      // הבוט נמצא בהרבה קבוצות — מתעלמים מכל קבוצה חוץ מ"מי קיבל" (וואטסאפ מקבל אישור מיד, בלי פענוח).
+      // אחרת עומס ההודעות הישנות מהקבוצות האחרות תוקע את קבלת ההודעות החיות
+      shouldIgnoreJid: jid => {
+        const g = getSetting('group_jid');
+        if (!g || !jid) return false;
+        return jid !== g && (jid.endsWith('@g.us') || jid.endsWith('@broadcast') || jid.endsWith('@newsletter'));
+      },
       getMessage: async key => sentStore.get(key.id),
     });
     wa.sock = sock;
