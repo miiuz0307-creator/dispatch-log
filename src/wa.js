@@ -82,6 +82,20 @@ export async function startWa() {
         wa.status = 'open'; wa.qr = null; wa.pairingCode = null; pairingPhone = null;
         wa.me = sock.user?.id?.split(':')[0];
         console.log('WA connected', wa.me);
+        wa.lastEvent = Date.now();
+        clearInterval(wa.watchdog);
+        wa.watchdog = setInterval(async () => {
+          if (sock !== wa.sock) return clearInterval(wa.watchdog);
+          const gj = getSetting('group_jid');
+          try {
+            await Promise.race([
+              gj ? sock.groupMetadata(gj) : sock.fetchStatus?.(sock.user.id),
+              new Promise((_, rej) => setTimeout(() => rej(new Error('ping timeout')), 20000)),
+            ]);
+            // החיבור עונה, אבל אם 20 דקות לא הגיעה אף הודעה חיה — מחדשים ליתר ביטחון
+            if (Date.now() - (wa.lastEvent || 0) > 20 * 60 * 1000) { console.log('watchdog: no events 20m — reconnect'); wa.lastEvent = Date.now(); restart(); }
+          } catch (e) { console.log('watchdog: ping failed — reconnect', e.message); restart(); }
+        }, 2 * 60 * 1000);
         const gj = getSetting('group_jid');
         if (gj) sock.groupMetadata(gj).then(md => {
           const meP = md.participants.find(p => [p.id, p.phoneNumber, p.jid].some(x => String(x || '').startsWith(wa.me)));
@@ -105,7 +119,8 @@ export async function startWa() {
     sock.ev.on('messages.upsert', async ({ messages, type }) => {
       console.log('upsert', type, messages.length, messages.map(x => `${(x.key.remoteJid || '').slice(-12)}:${x.messageStubType || (x.message ? Object.keys(x.message)[0] : 'none')}`).join(' ').slice(0, 300));
       // גם 'append' (הודעות שהגיעו באיחור / אחרי פענוח חוזר) — אם הן מה-10 דקות האחרונות
-      const fresh = x => type === 'notify' || (Date.now() / 1000 - Number(x.messageTimestamp || 0) < 600);
+      const fresh = x => type === 'notify' || (Date.now() / 1000 - Number(x.messageTimestamp || 0) < 3 * 3600);
+      wa.lastEvent = Date.now();
       for (const m of messages.filter(fresh)) {
         try { await onMessage(sock, m); } catch (e) { console.error('onMessage', e); }
       }
@@ -192,6 +207,9 @@ async function onMessage(sock, m) {
   if (!groupJid || m.key.remoteJid !== groupJid || m.key.fromMe) return;
   const text = textOf(m).trim();
   if (!text) { if (m.messageStubType || !m.message) console.log('group msg without content (decrypt?)', m.key.id, m.messageStubType || ''); return; }
+  // הודעה שכבר טופלה (למשל הגיעה שוב אחרי חיבור מחדש) — מדלגים בשקט
+  if (Rides.byWaMsg(m.key.id) || Rides.byWaMsg(m.key.id + '#1')) return;
+  const ageSec = Date.now() / 1000 - Number(m.messageTimestamp || 0);
   const phone = await senderPhone(sock, m.key);
   console.log('group msg', m.key.id, phone || 'unresolved', text.split('\n')[0].slice(0, 40));
 
@@ -200,6 +218,7 @@ async function onMessage(sock, m) {
   if (quotedId) {
     const ride = Rides.byErrorMsg(quotedId) || Rides.byWaMsg(quotedId);
     if (ride && /לחייב|^\s*שוב\s*$/.test(text)) {
+      if (ageSec > 600) return; // תשובה ישנה שהגיעה באיחור — לא מפעילים
       if (handleReply(ride, text)) await react(m.key, '👍');
       return;
     }
