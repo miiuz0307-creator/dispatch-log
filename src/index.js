@@ -8,6 +8,11 @@ import { startWa } from './wa.js';
 import { enqueue, drain } from './flow.js';
 
 const n = seedDispatchers(path.resolve('dispatchers.csv'));
+// סדרנים שנוספו לבקשת מיכאל
+import { Dispatchers as DAdd } from './db.js';
+for (const [name, phone] of [['חנן סדרן', '972542234545']]) {
+  if (!DAdd.byWa(phone)) { try { DAdd.add(name, phone); console.log('added dispatcher', name, phone); } catch {} }
+}
 if (n) console.log(`נטענו ${n} סדרנים`);
 
 startServer();
