@@ -10,6 +10,8 @@ import { enqueue, drain } from './flow.js';
 const n = seedDispatchers(path.resolve('dispatchers.csv'));
 // סדרנים שנוספו לבקשת מיכאל
 import { Dispatchers as DAdd } from './db.js';
+// 055-800-7408 = מספר נוסף של מיכאל (053-230-6885)
+{ const m = DAdd.byWa('972532306885'); if (m && !DAdd.aliases(m.id).includes('972558007408')) { DAdd.addAlias(m.id, '972558007408'); console.log('alias added 972558007408 ->', m.name); } }
 for (const [name, phone] of [['חנן סדרן', '972542234545']]) {
   if (!DAdd.byWa(phone)) { try { DAdd.add(name, phone); console.log('added dispatcher', name, phone); } catch {} }
 }

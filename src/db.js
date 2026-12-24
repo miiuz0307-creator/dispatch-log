@@ -44,6 +44,8 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 `);
 try { db.exec('ALTER TABLE rides ADD COLUMN batch_id TEXT'); } catch {}
 try { db.exec('ALTER TABLE dispatchers ADD COLUMN tg_bot TEXT'); } catch {}
+// מספרי וואטסאפ נוספים של אותו סדרן (נסיעות מהמספר הנוסף מתועדות בשם הסדרן)
+db.exec('CREATE TABLE IF NOT EXISTS dispatcher_aliases (wa_phone TEXT PRIMARY KEY, dispatcher_id INTEGER NOT NULL)');
 try { db.exec('ALTER TABLE rides ADD COLUMN batch_idx INTEGER'); } catch {}
 
 export const newToken = () => crypto.randomBytes(9).toString('base64url');
@@ -67,7 +69,14 @@ export const Dispatchers = {
   all: () => db.prepare('SELECT * FROM dispatchers ORDER BY id').all(),
   byId: id => db.prepare('SELECT * FROM dispatchers WHERE id=?').get(id),
   byToken: t => db.prepare('SELECT * FROM dispatchers WHERE token=?').get(t),
-  byWa: p => db.prepare('SELECT * FROM dispatchers WHERE wa_phone=?').get(waIntl(p)),
+  byWa: p => {
+    const a = db.prepare('SELECT dispatcher_id FROM dispatcher_aliases WHERE wa_phone=?').get(waIntl(p));
+    if (a) return db.prepare('SELECT * FROM dispatchers WHERE id=?').get(a.dispatcher_id);
+    return db.prepare('SELECT * FROM dispatchers WHERE wa_phone=?').get(waIntl(p));
+  },
+  addAlias: (id, p) => db.prepare('INSERT INTO dispatcher_aliases(wa_phone,dispatcher_id) VALUES(?,?) ON CONFLICT(wa_phone) DO UPDATE SET dispatcher_id=excluded.dispatcher_id').run(waIntl(p), id),
+  removeAlias: p => db.prepare('DELETE FROM dispatcher_aliases WHERE wa_phone=?').run(waIntl(p)),
+  aliases: id => db.prepare('SELECT wa_phone FROM dispatcher_aliases WHERE dispatcher_id=?').all(id).map(r => r.wa_phone),
   add: (name, wa) => db.prepare('INSERT INTO dispatchers(name,wa_phone,token) VALUES(?,?,?)').run(name.trim(), waIntl(wa), newToken()),
   update: (id, fields) => {
     const keys = Object.keys(fields);

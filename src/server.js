@@ -69,7 +69,7 @@ export function startServer() {
   app.get('/api/dispatchers', auth, (_, res) => {
     res.json(Dispatchers.all().map(d => ({
       id: d.id, name: d.name, wa_phone: d.wa_phone, active: !!d.active,
-      tg: !!d.tg_session, tg_name: d.tg_name, tg_phone: d.tg_phone, tg_bot: d.tg_bot, token: d.token,
+      tg: !!d.tg_session, tg_name: d.tg_name, tg_phone: d.tg_phone, tg_bot: d.tg_bot, token: d.token, aliases: Dispatchers.aliases(d.id),
     })));
   });
   app.post('/api/dispatchers', auth, (req, res) => {
@@ -80,6 +80,11 @@ export function startServer() {
     const id = Number(req.params.id);
     Dispatchers.update(id, { active: req.body.active ? 1 : 0 });
     if (!req.body.active) await logout(id); // סדרן שעזב — מנתקים גם את הטלגרם
+    res.json({ ok: true });
+  });
+  app.post('/api/dispatchers/:id/alias', auth, (req, res) => {
+    const id = Number(req.params.id);
+    if (req.body.remove) Dispatchers.removeAlias(req.body.phone); else Dispatchers.addAlias(id, req.body.phone);
     res.json({ ok: true });
   });
   app.post('/api/dispatchers/:id/bot', auth, (req, res) => {
