@@ -93,13 +93,13 @@ export async function startWa2() {
             const jr = joinChoice(m, textOf(m).trim());
             const ctx = m.message?.interactiveResponseMessage?.contextInfo?.stanzaId || m.message?.extendedTextMessage?.contextInfo?.stanzaId
               || m.message?.buttonsResponseMessage?.contextInfo?.stanzaId || m.message?.listResponseMessage?.contextInfo?.stanzaId;
-            const onRequest = ctx && reqByWa.has(ctx);
+            const onRequest = ctx && (reqByWa.has(ctx) || !!getSetting('reqmsg:' + ctx));
             if (jr) console.log('join decision', phone || jid, jr.ok ? 'approve' : 'reject', jr.phone, 'admin:', !!(phone && isAdminPhone(phone)), 'onRequest:', !!onRequest);
             if (jr && ((phone && isAdminPhone(phone)) || onRequest)) {
-              if (phone && isAdminPhone(phone)) adminJids.add(jid);
+              if (phone && isAdminPhone(phone)) { adminJids.add(jid); setSetting('adminjid:' + jid, '1'); }
               await decideJoin(jr.phone, jr.ok, reply0); continue;
             }
-            if (jr && adminJids.has(jid)) { await decideJoin(jr.phone, jr.ok, reply0); continue; }
+            if (jr && (adminJids.has(jid) || getSetting('adminjid:' + jid) === '1')) { await decideJoin(jr.phone, jr.ok, reply0); continue; }
           }
           // לחיצה על כפתור (interactive) או הצבעה בסקר
           const choice = buttonChoice(m) || pollChoice(sock, m);
@@ -147,7 +147,7 @@ function joinChoice(m, text) {
   const mt = text.match(/^(אשר|אישור|דחה|דחייה)\s*([+\d\s-]{9,})?$/);
   if (!mt) return null;
   const quoted = m.message?.extendedTextMessage?.contextInfo?.stanzaId;
-  const ph = mt[2] ? waIntl(mt[2]) : (quoted && reqByWa.get(quoted));
+  const ph = mt[2] ? waIntl(mt[2]) : (quoted && (reqByWa.get(quoted) || getSetting('reqmsg:' + quoted)));
   return ph ? { ok: /^אשר|^אישור/.test(mt[1]), phone: ph } : null;
 }
 
@@ -162,7 +162,7 @@ async function joinRequest(phone, name, reply) {
   const text = `📥 *בקשת הצטרפות — דרייבוט בוואטסאפ*\nשם: ${name || '—'}\nמספר: ${local(phone)}\n${d ? `ברשימת הסדרנים: ✅ ${d.name}` : 'ברשימת הסדרנים: ❌ לא רשום (יתווסף אם תאשר)'}\n\nלאשר? (או השב על ההודעה: *אשר* / *דחה*)`;
   for (const a of adminList()) {
     const id = await sendRaw(a, text, [{ id: `ja|${phone}`, title: '✅ אשר' }, { id: `jr|${phone}`, title: '❌ דחה' }], true);
-    if (id) reqByWa.set(id, phone);
+    if (id) { reqByWa.set(id, phone); setSetting('reqmsg:' + id, phone); }
   }
   console.log('join request', phone, name);
   await reply('📨 הבקשה שלך נשלחה לאישור המנהל. ברגע שיאשר — תקבל כאן קישור להתחברות.');
