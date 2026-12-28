@@ -325,6 +325,7 @@ async function removeMsg(key) {
   catch (e) { console.log('delete failed', e.message); return false; }
 }
 
+
 setNotifier({
   dm: async (d, text) => { try { await wa.sock?.sendMessage(`${d.wa_phone}@s.whatsapp.net`, { text }); } catch {} },
   remove: async ride => {

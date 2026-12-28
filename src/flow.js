@@ -74,6 +74,7 @@ async function runRide(rideId) {
 // כיבוי מסודר (עדכון גרסה): לא מתחילים נסיעות חדשות, מחכים שהנוכחית תסתיים
 let shuttingDown = false;
 let activeRides = 0;
+export const busyDispatchers = new Set(); // סדרנים שהמערכת מתעדת להם עכשיו נסיעה מהקבוצה
 export async function drain(maxMs = 50000) {
   shuttingDown = true;
   const start = Date.now();
@@ -85,7 +86,8 @@ async function runRideInner(rideId) {
   const ride = Rides.byId(rideId);
   if (!ride || !['queued'].includes(ride.status)) return;
   activeRides++;
-  try { await runRideBody(rideId, ride); } finally { activeRides--; }
+  busyDispatchers.add(ride.dispatcher_id);
+  try { await runRideBody(rideId, ride); } finally { activeRides--; busyDispatchers.delete(ride.dispatcher_id); }
 }
 
 async function runRideBody(rideId, ride) {

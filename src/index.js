@@ -5,6 +5,7 @@ import { seedDispatchers, Rides, getSetting, setSetting } from './db.js';
 if (!getSetting('suffix_reset_1')) { setSetting('ride_suffix', ''); setSetting('suffix_reset_1', '1'); }
 import { startServer } from './server.js';
 import { startWa } from './wa.js';
+import { startWa2 } from './wa-mirror.js';
 import { enqueue, drain } from './flow.js';
 
 const n = seedDispatchers(path.resolve('dispatchers.csv'));
@@ -19,6 +20,7 @@ if (n) console.log(`נטענו ${n} סדרנים`);
 
 startServer();
 await startWa();
+startWa2().catch(e => console.log('wa2 start', e.message));
 
 // נסיעות שחיכו בתור — ממשיכות. נסיעה שנקטעה באמצע — מסומנת לבדיקה (שלא תתועד פעמיים)
 for (const r of Rides.pendingOnStart()) {

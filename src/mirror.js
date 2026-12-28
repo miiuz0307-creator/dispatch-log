@@ -1,0 +1,123 @@
+// "מראה": הדרייבוט של כל סדרן — בצ'אט פרטי בוואטסאפ עם הבוט.
+// הודעות הדרייבוט מגיעות לוואטסאפ (עם כפתורים ממוספרים), ומה שהסדרן כותב/בוחר עובר לדרייבוט מהחשבון שלו.
+import { Dispatchers, getSetting, setSetting } from './db.js';
+import { mirrorConv, mirrorSend, mirrorClick, buttonsOfMsg, msgText } from './tg.js';
+import { busyDispatchers } from './flow.js';
+
+let sendWa = async () => null; // (phone, text) => waMsgId
+export function setMirrorSender(fn) { sendWa = fn; }
+
+const state = new Map(); // dispatcherId -> { seq, lastMenu: {msgId, n}, byWa: Map(waId -> msgId), lastText: Map(msgId -> text), active }
+const st = id => {
+  if (!state.has(id)) state.set(id, { seq: null, lastMenu: null, byWa: new Map(), lastText: new Map(), lastActive: 0 });
+  return state.get(id);
+};
+
+export const mirrorOn = id => getSetting('mirror:' + id) === '1';
+
+// הפעלה לכל הסדרנים המחוברים + הודעת פתיחה (מהמנהל)
+export async function inviteAll() {
+  const list = Dispatchers.all().filter(d => d.active && d.tg_session);
+  let n = 0;
+  for (const d of list) {
+    setSetting('mirror:' + d.id, '1');
+    st(d.id).seq = null;
+    const id = await sendWa(d.wa_phone, `שלום ${d.name} 👋\n✅ *הדרייבוט שלך עכשיו גם בוואטסאפ*\nכל מה שתכתוב כאן עובר לדרייבוט שלך בטלגרם, והתשובות שלו מגיעות לכאן.\nכפתורים — השב במספר. לכיבוי: *עצור*`);
+    if (id) n++;
+    await new Promise(r => setTimeout(r, 4000 + Math.random() * 3000));
+  }
+  return { sent: n, total: list.length };
+}
+
+const clean = t => String(t || '').replace(/[\u200e\u200f]/g, '').replace(/\n{3,}/g, '\n\n').trim();
+
+function format(ev) {
+  const btns = buttonsOfMsg(ev.msg);
+  let out = `🤖 *דרייבוט*\n${clean(ev.text) || '(הודעה)'}`;
+  if (btns.length) {
+    out += '\n━━━━━━━━━━\n' + btns.map((b, i) => `*${i + 1}* ${clean(b.text)}${b.url || b.type?.url ? ' 🔗' : ''}`).join('\n');
+    out += '\n\n↩️ השב במספר כדי ללחוץ';
+  }
+  return { text: out, n: btns.length };
+}
+
+async function forward(d, s, ev) {
+  const prev = s.lastText.get(ev.msg.id);
+  const txt = clean(ev.text);
+  const btnSig = buttonsOfMsg(ev.msg).map(b => b.text).join('|');
+  const sig = txt + '#' + btnSig;
+  if (prev === sig) return; // עריכה בלי שינוי אמיתי
+  s.lastText.set(ev.msg.id, sig);
+  if (s.lastText.size > 300) s.lastText.delete(s.lastText.keys().next().value);
+  const { text, n } = format(ev);
+  const waId = await sendWa(d.wa_phone, (prev ? '✏️ ' : '') + text);
+  if (waId) { s.byWa.set(waId, ev.msg.id); if (s.byWa.size > 300) s.byWa.delete(s.byWa.keys().next().value); }
+  if (n) s.lastMenu = { msgId: ev.msg.id, n };
+}
+
+async function pollOne(d) {
+  const s = st(d.id);
+  const c = await mirrorConv(d);
+  await c.poll();
+  if (s.seq === null || busyDispatchers.has(d.id)) { s.seq = c.seq; return; } // בזמן תיעוד אוטומטי — לא מעבירים
+  const evs = c.events.filter(e => e.seq > s.seq);
+  s.seq = c.seq;
+  for (const ev of evs) await forward(d, s, ev);
+}
+
+let running = false;
+export function startMirror() {
+  setInterval(async () => {
+    if (running) return;
+    running = true;
+    try {
+      const list = Dispatchers.all().filter(d => d.active && d.tg_session && mirrorOn(d.id));
+      for (const d of list) {
+        const s = st(d.id);
+        // סדרן פעיל ב-10 הדקות האחרונות — כל 3 שניות; אחרת כל ~15 שניות (בשביל התראות כמו "בקשת נסיעה חדשה")
+        const fast = Date.now() - s.lastActive < 10 * 60 * 1000;
+        if (!fast && (s.tick = (s.tick || 0) + 1) % 5 !== 0) continue;
+        try { await pollOne(d); } catch (e) { if (!/disconnected/i.test(e.message)) console.log('mirror poll', d.id, e.message); }
+      }
+    } finally { running = false; }
+  }, 3000);
+}
+
+// הודעה פרטית מסדרן לבוט בוואטסאפ
+export async function handlePrivate(d, text, quotedWaId, reply) {
+  const s = st(d.id);
+  s.lastActive = Date.now();
+  const t = text.trim();
+
+  if (/^(עצור|הפסק|stop)$/i.test(t)) {
+    setSetting('mirror:' + d.id, '0');
+    return reply('⏸️ הדרייבוט בוואטסאפ כבוי. לחזרה כתוב *דרייבוט*');
+  }
+  if (!d.tg_session) return reply('❌ הטלגרם שלך לא מחובר למערכת. בקש מהמנהל קישור התחברות');
+  if (!mirrorOn(d.id) || /^(דרייבוט|התחל|start)$/i.test(t)) {
+    const first = !mirrorOn(d.id);
+    setSetting('mirror:' + d.id, '1');
+    s.seq = null;
+    try { await pollOne(d); } catch {}
+    if (first || /^(דרייבוט|התחל|start)$/i.test(t)) {
+      await reply('✅ *הדרייבוט שלך מחובר לוואטסאפ*\nכל מה שתכתוב כאן עובר לדרייבוט, והתשובות שלו יגיעו לכאן.\nכפתורים — השב במספר. לכיבוי: *עצור*');
+      if (/^(דרייבוט|התחל|start)$/i.test(t)) return;
+    }
+  }
+  if (busyDispatchers.has(d.id)) return reply('⏳ רגע — המערכת מתעדת עכשיו נסיעה שלך מהקבוצה. נסה שוב בעוד חצי דקה');
+
+  // מספר = לחיצה על כפתור (של ההודעה שעליה השבת, או של התפריט האחרון)
+  const num = t.match(/^(\d{1,2})$/);
+  const target = quotedWaId && s.byWa.get(quotedWaId) ? s.byWa.get(quotedWaId) : s.lastMenu?.msgId;
+  const menuN = quotedWaId && s.byWa.get(quotedWaId) ? 99 : (s.lastMenu?.n || 0);
+  if (num && target && Number(num[1]) >= 1 && Number(num[1]) <= menuN) {
+    try {
+      const r = await mirrorClick(d, target, Number(num[1]) - 1);
+      if (r?.alert) await reply('💬 ' + r.alert);
+      if (r?.url) await reply('🔗 ' + r.url);
+    } catch (e) { await reply('❌ ' + e.message); }
+    return;
+  }
+  // אחרת — הטקסט עובר כמו שהוא לדרייבוט
+  try { await mirrorSend(d, t); } catch (e) { await reply('❌ לא נשלח לדרייבוט: ' + (e.errorMessage || e.message)); }
+}

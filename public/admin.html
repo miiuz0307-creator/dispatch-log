@@ -66,6 +66,11 @@
         <div id="waBox"></div>
       </div>
       <div class="card">
+        <h2>📲 דרייבוט בוואטסאפ (מספר נפרד)</h2>
+        <p class="muted">מספר וואטסאפ שבו כל סדרן מחובר מקבל את הדרייבוט שלו: הודעות הדרייבוט מגיעות לוואטסאפ, וכפתורים — במספר.</p>
+        <div id="wa2Box"></div>
+      </div>
+      <div class="card">
         <h2>קבוצת "מי קיבל"</h2>
         <div id="groupBox"></div>
       </div>
@@ -145,6 +150,7 @@ async function loadStatus() {
       ${w.qr ? `<details style="margin-top:10px"><summary class="muted">או סריקת QR ממכשיר אחר</summary><img src="${w.qr}" style="width:240px;max-width:100%"></details>` : ''}`;
   }
   $('#waBox').innerHTML = h;
+  if (!document.activeElement || document.activeElement.id !== 'pair2') loadWa2().catch(() => {});
   $('#delOn').checked = !!s.deleteOnDone;
   $('#suffixNow').textContent = s.suffix ? `כרגע: "${s.suffix}"` : 'כרגע: בלי תוספת';
   if (document.activeElement !== $('#suffix') && !$('#suffix').dataset.touched) $('#suffix').value = s.suffix || '';
@@ -161,6 +167,18 @@ async function loadStatus() {
 async function setDel(on) { await api('/api/delete-on-done', { method: 'POST', body: { on } }); }
 async function saveSuffix() { await api('/api/suffix', { method: 'POST', body: { suffix: $('#suffix').value } }); $('#suffix').dataset.touched = ''; loadStatus(); }
 document.addEventListener('input', e => { if (e.target.id === 'suffix') e.target.dataset.touched = '1'; });
+async function loadWa2() {
+  const w = await api('/api/wa2');
+  $('#wa2Box').innerHTML = w.status === 'open'
+    ? `<span class="pill g">מחובר</span> <span class="muted" dir="ltr">${local(w.me)}</span>
+       <div class="row" style="margin-top:10px;flex-wrap:wrap"><button class="pri" onclick="invite2()">📣 הפעל לכל הסדרנים המחוברים</button><button class="danger" onclick="logout2()">ניתוק</button></div>`
+    : `<span class="pill ${w.status === 'qr' ? 'y' : 'r'}">${w.status === 'qr' ? 'מחכה לחיבור' : 'לא מחובר'}</span>
+       <div class="row" style="margin-top:8px"><input id="pair2" placeholder="מספר הוואטסאפ החדש" inputmode="tel" dir="ltr"><button class="pri" onclick="pair2()">קבל קוד</button></div>
+       ${w.pairingCode ? `<div style="margin-top:10px" class="code">${esc(w.pairingCode)}</div>` : ''}`;
+}
+async function pair2() { await api('/api/wa2/pair', { method: 'POST', body: { phone: $('#pair2').value } }); setTimeout(loadWa2, 3000); setTimeout(loadWa2, 7000); }
+async function logout2() { if (confirm('לנתק את מספר הדרייבוט בוואטסאפ?')) { await api('/api/wa2/logout', { method: 'POST' }); loadWa2(); } }
+async function invite2() { if (confirm('לשלוח לכל הסדרנים המחוברים הודעת פתיחה מהמספר החדש ולהפעיל להם?')) { try { await api('/api/wa2/invite', { method: 'POST' }); alert('נשלח — לוקח כמה דקות'); } catch (e) { alert(e.message); } } }
 async function pair() { await api('/api/wa/pair', { method: 'POST', body: { phone: $('#pairPhone').value } }); setTimeout(loadStatus, 2500); setTimeout(loadStatus, 6000); }
 async function waLogout() { if (confirm('לנתק את הוואטסאפ של הבוט?')) { await api('/api/wa/logout', { method: 'POST' }); loadStatus(); } }
 async function pickGroup() { groupsCache = await api('/api/groups'); if (!groupsCache.length) alert('הבוט לא מחובר או לא נמצא באף קבוצה'); loadStatus(); }

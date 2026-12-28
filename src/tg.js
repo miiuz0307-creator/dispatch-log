@@ -417,3 +417,37 @@ export async function openConversation(d, log) {
   const c = await getConv(d);
   return new Conversation(c, log);
 }
+
+// ---------- "מראה": הדרייבוט של הסדרן בתוך וואטסאפ ----------
+export function buttonsOfMsg(msg) { return buttonsOf(msg); }
+
+export async function mirrorConv(d) { return getConv(d); }
+
+export async function mirrorSend(d, text) {
+  const c = await getConv(d);
+  try { await c.poll(); } catch {}
+  await c.client.sendMessage(c.bot, { message: String(text) });
+}
+
+// לחיצה על כפתור מספר idx בהודעה msgId של הבוט
+export async function mirrorClick(d, msgId, idx) {
+  const c = await getConv(d);
+  const [msg] = await c.client.getMessages(c.bot, { ids: [msgId] });
+  if (!msg) throw new Error('ההודעה כבר לא קיימת בדרייבוט');
+  const btn = buttonsOf(msg)[idx];
+  if (!btn) throw new Error('אין כפתור כזה');
+  const data = btn.data || btn.type?.data;
+  const url = btn.url || btn.type?.url;
+  if (data) {
+    try {
+      const r = await c.client.invoke(new Api.messages.GetBotCallbackAnswer({ peer: c.bot, msgId: msg.id, data }));
+      return { alert: r?.message || null, url: r?.url || null };
+    } catch (e) {
+      if (/BOT_RESPONSE_TIMEOUT|timeout/i.test(e.errorMessage || e.message)) return {};
+      throw e;
+    }
+  }
+  if (url) return { url };
+  await c.client.sendMessage(c.bot, { message: btn.text });
+  return {};
+}
