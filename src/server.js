@@ -21,7 +21,7 @@ function tgErr(e) {
 }
 import { logs, enqueue } from './flow.js';
 import { wa2, requestPairing2, requestQr2, logoutWa2 } from './wa-mirror.js';
-import { inviteAll } from './mirror.js';
+import { inviteAll, inviteUnconnected } from './mirror.js';
 
 const PASSWORD = process.env.ADMIN_PASSWORD || 'admin8080';
 const TOKEN = crypto.createHash('sha256').update('dl:' + PASSWORD).digest('hex');
@@ -66,6 +66,12 @@ export function startServer() {
     if (wa2.status !== 'open') return res.status(400).json({ error: 'המספר של הדרייבוט בוואטסאפ לא מחובר' });
     if (inviting) return res.status(400).json({ error: 'כבר שולח' });
     inviting = true; inviteAll().then(r => console.log('mirror invite', r)).finally(() => { inviting = false; });
+    res.json({ ok: true });
+  });
+  app.post('/api/wa2/invite-unconnected', auth, async (_, res) => {
+    if (wa2.status !== 'open') return res.status(400).json({ error: 'המספר של הדרייבוט בוואטסאפ לא מחובר' });
+    if (inviting) return res.status(400).json({ error: 'כבר שולח' });
+    inviting = true; inviteUnconnected().then(r => console.log('connect links sent', r)).finally(() => { inviting = false; });
     res.json({ ok: true });
   });
   app.post('/api/wa/pair', auth, async (req, res) => { await requestPairing(req.body.phone); res.json({ ok: true }); });

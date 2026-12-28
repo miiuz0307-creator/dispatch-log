@@ -15,6 +15,21 @@ const st = id => {
 
 export const mirrorOn = id => getSetting('mirror:' + id) === '1';
 
+const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/$/, '');
+const connectText = d => `שלום ${d.name} 👋\nכדי לקבל את הדרייבוט שלך כאן בוואטסאפ, צריך לחבר פעם אחת את הטלגרם שלך:\n${PUBLIC_URL}/c/${d.token}\n\nחשוב: להתחבר עם החשבון שבו אתה עובד בדרייבוט, ולהקליד את הקוד רק בדף — לא לשלוח אותו לאף אחד.`;
+
+// שליחת קישור התחברות לכל הסדרנים הפעילים שעוד לא חיברו טלגרם (מהמנהל)
+export async function inviteUnconnected() {
+  const list = Dispatchers.all().filter(d => d.active && !d.tg_session);
+  let n = 0;
+  for (const d of list) {
+    const id = await sendWa(d.wa_phone, connectText(d));
+    if (id) n++;
+    await new Promise(r => setTimeout(r, 6000 + Math.random() * 6000)); // לאט — שוואטסאפ לא יחסום
+  }
+  return { sent: n, total: list.length };
+}
+
 // הפעלה לכל הסדרנים המחוברים + הודעת פתיחה (מהמנהל)
 export async function inviteAll() {
   const list = Dispatchers.all().filter(d => d.active && d.tg_session);
@@ -106,7 +121,7 @@ export async function handlePrivate(d, text, quotedWaId, reply) {
     setSetting('mirror:' + d.id, '0');
     return reply('⏸️ הדרייבוט בוואטסאפ כבוי. לחזרה כתוב *דרייבוט*');
   }
-  if (!d.tg_session) return reply('❌ הטלגרם שלך לא מחובר למערכת. בקש מהמנהל קישור התחברות');
+  if (!d.tg_session) return reply(connectText(d));
   if (!mirrorOn(d.id) || /^(דרייבוט|התחל|start)$/i.test(t)) {
     const first = !mirrorOn(d.id);
     setSetting('mirror:' + d.id, '1');
