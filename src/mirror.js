@@ -16,7 +16,7 @@ const st = id => {
 export const mirrorOn = id => getSetting('mirror:' + id) === '1';
 
 const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/$/, '');
-const connectText = d => `שלום ${d.name} 👋\nכדי לקבל את הדרייבוט שלך כאן בוואטסאפ, צריך לחבר פעם אחת את הטלגרם שלך:\n${PUBLIC_URL}/c/${d.token}\n\nחשוב: להתחבר עם החשבון שבו אתה עובד בדרייבוט, ולהקליד את הקוד רק בדף — לא לשלוח אותו לאף אחד.`;
+export const connectText = d => `שלום ${d.name} 👋\nכדי לקבל את הדרייבוט שלך כאן בוואטסאפ, צריך לחבר פעם אחת את הטלגרם שלך:\n${PUBLIC_URL}/c/${d.token}\n\nחשוב: להתחבר עם החשבון שבו אתה עובד בדרייבוט, ולהקליד את הקוד רק בדף — לא לשלוח אותו לאף אחד.`;
 
 // שליחת קישור התחברות לכל הסדרנים הפעילים שעוד לא חיברו טלגרם (מהמנהל)
 export async function inviteUnconnected() {
@@ -24,7 +24,7 @@ export async function inviteUnconnected() {
   let n = 0;
   for (const d of list) {
     const id = await sendWa(d.wa_phone, connectText(d));
-    if (id) n++;
+    if (id) { n++; setSetting('approved:' + d.id, '1'); }
     await new Promise(r => setTimeout(r, 6000 + Math.random() * 6000)); // לאט — שוואטסאפ לא יחסום
   }
   return { sent: n, total: list.length };

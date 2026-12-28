@@ -4,8 +4,8 @@ import crypto from 'node:crypto';
 import pino from 'pino';
 import path from 'node:path';
 import fs from 'node:fs';
-import { DATA_DIR, Dispatchers, getSetting } from './db.js';
-import { handlePrivate, handleButton, setMirrorSender, startMirror } from './mirror.js';
+import { DATA_DIR, Dispatchers, getSetting, setSetting, waIntl } from './db.js';
+import { handlePrivate, handleButton, setMirrorSender, startMirror, connectText } from './mirror.js';
 
 const AUTH_DIR = path.join(DATA_DIR, 'wa2-auth');
 export const wa2 = { sock: null, status: 'disconnected', qr: null, pairingCode: null, me: null };
@@ -85,6 +85,12 @@ export async function startWa2() {
           if (m.key.fromMe || !(jid.endsWith('@s.whatsapp.net') || jid.endsWith('@lid'))) continue;
           if (type !== 'notify' && Date.now() / 1000 - Number(m.messageTimestamp || 0) > 600) continue;
           const phone = await phoneOf(sock, m.key);
+          const reply0 = async t => { const r = await sock.sendMessage(jid, { text: t }); if (r?.key?.id) sent.set(r.key.id, r.message); };
+          // מנהל: אישור / דחייה של בקשת הצטרפות
+          if (phone && isAdminPhone(phone)) {
+            const jr = joinChoice(m, textOf(m).trim());
+            if (jr) { await decideJoin(jr.phone, jr.ok, reply0); continue; }
+          }
           // לחיצה על כפתור (interactive) או הצבעה בסקר
           const choice = buttonChoice(m) || pollChoice(sock, m);
           if (choice) {
@@ -99,14 +105,74 @@ export async function startWa2() {
           const d = phone ? Dispatchers.byWa(phone) : null;
           console.log('mirror msg', phone || jid, d ? d.name : 'not dispatcher', text.slice(0, 30));
           const reply = async t => { const r = await sock.sendMessage(jid, { text: t }); if (r?.key?.id) sent.set(r.key.id, r.message); };
-          if (!d) { await reply('❌ המספר שלך לא רשום כסדרן בתחנה'); continue; }
-          if (!d.active) continue;
+          if (d && !d.active) continue;
+          // מי שלא רשום / עוד לא מחובר ולא אושר — בקשת הצטרפות למנהל, ורק אחרי אישור נשלח קישור
+          if (!d || (!d.tg_session && getSetting('approved:' + d.id) !== '1')) {
+            await joinRequest(phone, m.pushName || (d && d.name) || '', reply);
+            continue;
+          }
           const quotedId = m.message?.extendedTextMessage?.contextInfo?.stanzaId || null;
           await handlePrivate(d, text, quotedId, reply);
         } catch (e) { console.error('mirror', e); }
       }
     });
   } finally { starting = false; }
+}
+
+// ---- בקשות הצטרפות (אישור מנהל לפני שליחת קישור) ----
+const adminList = () => (getSetting('admin_phones') || process.env.ADMIN_PHONES || '972532306885').split(/[,\s]+/).filter(Boolean).map(waIntl);
+const isAdminPhone = p => adminList().includes(waIntl(p));
+const reqByWa = new Map(); // הודעת הבקשה אצל המנהל -> מספר המבקש
+const local = p => String(p).replace(/^972/, '0');
+
+function joinChoice(m, text) {
+  // כפתור
+  const r = m.message?.interactiveResponseMessage?.nativeFlowResponseMessage;
+  let id = m.message?.buttonsResponseMessage?.selectedButtonId || m.message?.listResponseMessage?.singleSelectReply?.selectedRowId;
+  if (r?.paramsJson) { try { id = JSON.parse(r.paramsJson).id; } catch {} }
+  const mb = String(id || '').match(/^j([ar])\|(\d+)$/);
+  if (mb) return { ok: mb[1] === 'a', phone: mb[2] };
+  // טקסט: "אשר 0501234567" / "דחה ..." / או "אשר" בתשובה על הודעת הבקשה
+  const mt = text.match(/^(אשר|אישור|דחה|דחייה)\s*([+\d\s-]{9,})?$/);
+  if (!mt) return null;
+  const quoted = m.message?.extendedTextMessage?.contextInfo?.stanzaId;
+  const ph = mt[2] ? waIntl(mt[2]) : (quoted && reqByWa.get(quoted));
+  return ph ? { ok: /^אשר|^אישור/.test(mt[1]), phone: ph } : null;
+}
+
+async function joinRequest(phone, name, reply) {
+  if (!phone) return reply('❌ לא הצלחתי לזהות את המספר שלך');
+  const key = 'joinreq:' + phone;
+  const prev = JSON.parse(getSetting(key) || 'null');
+  if (prev?.status === 'pending' && Date.now() - prev.at < 24 * 3600 * 1000) return reply('⏳ הבקשה שלך מחכה לאישור המנהל. ברגע שיאשר — תקבל כאן קישור.');
+  if (prev?.status === 'rejected' && Date.now() - prev.at < 24 * 3600 * 1000) return reply('❌ הבקשה שלך לא אושרה.');
+  setSetting(key, JSON.stringify({ status: 'pending', name, at: Date.now() }));
+  const d = Dispatchers.byWa(phone);
+  const text = `📥 *בקשת הצטרפות — דרייבוט בוואטסאפ*\nשם: ${name || '—'}\nמספר: ${local(phone)}\n${d ? `ברשימת הסדרנים: ✅ ${d.name}` : 'ברשימת הסדרנים: ❌ לא רשום (יתווסף אם תאשר)'}\n\nלאשר? (או השב על ההודעה: *אשר* / *דחה*)`;
+  for (const a of adminList()) {
+    const id = await sendRaw(a, text, [{ id: `ja|${phone}`, title: '✅ אשר' }, { id: `jr|${phone}`, title: '❌ דחה' }], true);
+    if (id) reqByWa.set(id, phone);
+  }
+  console.log('join request', phone, name);
+  await reply('📨 הבקשה שלך נשלחה לאישור המנהל. ברגע שיאשר — תקבל כאן קישור להתחברות.');
+}
+
+async function decideJoin(phone, ok, replyAdmin) {
+  const key = 'joinreq:' + phone;
+  const req = JSON.parse(getSetting(key) || 'null') || { name: '' };
+  setSetting(key, JSON.stringify({ ...req, status: ok ? 'approved' : 'rejected', at: Date.now() }));
+  const jid = `${phone}@s.whatsapp.net`;
+  if (!ok) {
+    await wa2.sock?.sendMessage(jid, { text: '❌ הבקשה שלך לא אושרה.' }).catch(() => {});
+    return replyAdmin(`❌ נדחה: ${local(phone)}`);
+  }
+  let d = Dispatchers.byWa(phone);
+  if (!d) { try { Dispatchers.add(req.name || ('סדרן ' + local(phone)), phone); } catch {} d = Dispatchers.byWa(phone); }
+  if (!d) return replyAdmin('❌ לא הצלחתי להוסיף את המספר');
+  if (!d.active) Dispatchers.update(d.id, { active: 1 });
+  setSetting('approved:' + d.id, '1');
+  await wa2.sock?.sendMessage(jid, { text: '✅ אושרת!\n\n' + connectText(Dispatchers.byId(d.id)) }).catch(() => {});
+  await replyAdmin(`✅ אושר: ${d.name} (${local(phone)}) — נשלח לו קישור`);
 }
 
 // ---- כפתורים (לא רשמי) ----
@@ -164,6 +230,19 @@ async function sendInteractive(sock, jid, text, btns) {
   });
   keep(msg.key.id, msg.message);
   return msg.key.id;
+}
+
+async function sendRaw(phone, text, btns, alwaysText) {
+  if (!wa2.sock || wa2.status !== 'open') return null;
+  const jid = `${phone}@s.whatsapp.net`;
+  try {
+    if (uiMode() === 'buttons') {
+      try { return await sendInteractive(wa2.sock, jid, text, btns); } catch (e) { console.log('interactive failed', e.message); }
+    }
+    const r = await wa2.sock.sendMessage(jid, { text });
+    if (r?.key?.id) keep(r.key.id, r.message);
+    return r?.key?.id || null;
+  } catch { return null; }
 }
 
 setMirrorSender(async (phone, text, btns = []) => {
