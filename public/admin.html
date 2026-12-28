@@ -171,6 +171,12 @@ async function loadWa2() {
   const w = await api('/api/wa2');
   $('#wa2Box').innerHTML = w.status === 'open'
     ? `<span class="pill g">מחובר</span> <span class="muted" dir="ltr">${local(w.me)}</span>
+       <div style="margin-top:10px"><span class="muted">כפתורים בוואטסאפ:</span>
+         <select onchange="ui2(this.value)" style="width:auto">
+           <option value="buttons" ${w.ui === 'buttons' ? 'selected' : ''}>כפתורים</option>
+           <option value="poll" ${w.ui === 'poll' ? 'selected' : ''}>סקר (בחירה בלחיצה)</option>
+           <option value="numbers" ${w.ui === 'numbers' ? 'selected' : ''}>מספרים</option>
+         </select></div>
        <div class="row" style="margin-top:10px;flex-wrap:wrap"><button class="pri" onclick="invite2()">📣 הפעל לכל הסדרנים המחוברים</button><button class="danger" onclick="logout2()">ניתוק</button></div>`
     : `<span class="pill ${w.status === 'qr' ? 'y' : 'r'}">${w.status === 'qr' ? 'מחכה לחיבור' : 'לא מחובר'}</span>
        <div class="row" style="margin-top:8px"><input id="pair2" placeholder="מספר הוואטסאפ החדש" inputmode="tel" dir="ltr"><button class="pri" onclick="pair2()">קבל קוד</button></div>
@@ -178,6 +184,7 @@ async function loadWa2() {
        <div style="margin-top:12px"><button onclick="qr2()">📷 חיבור בסריקת ברקוד</button></div>
        ${w.qr && !w.pairingCode ? `<div style="text-align:center;margin-top:10px"><img src="${w.qr}" style="width:260px;max-width:100%;background:#fff;padding:8px;border-radius:8px"><div class="muted">בטלפון של המספר החדש: וואטסאפ ← הגדרות ← מכשירים מקושרים ← קישור מכשיר ← סרוק</div></div>` : ''}`;
 }
+async function ui2(mode) { await api('/api/wa2/ui', { method: 'POST', body: { mode } }); }
 async function qr2() { await api('/api/wa2/qr', { method: 'POST' }); setTimeout(loadWa2, 3000); setTimeout(loadWa2, 7000); }
 async function pair2() { await api('/api/wa2/pair', { method: 'POST', body: { phone: $('#pair2').value } }); setTimeout(loadWa2, 3000); setTimeout(loadWa2, 7000); }
 async function logout2() { if (confirm('לנתק את מספר הדרייבוט בוואטסאפ?')) { await api('/api/wa2/logout', { method: 'POST' }); loadWa2(); } }

@@ -56,7 +56,8 @@ export function startServer() {
       deleteOnDone: getSetting('delete_on_done', '1') === '1',
     });
   });
-  app.get('/api/wa2', auth, async (_, res) => res.json({ status: wa2.status, me: wa2.me, pairingCode: wa2.pairingCode, qr: wa2.qr ? await QRCode.toDataURL(wa2.qr) : null }));
+  app.post('/api/wa2/ui', auth, (req, res) => { setSetting('mirror_ui', ['buttons', 'poll', 'numbers'].includes(req.body.mode) ? req.body.mode : 'buttons'); res.json({ ok: true }); });
+  app.get('/api/wa2', auth, async (_, res) => res.json({ ui: getSetting('mirror_ui') || 'buttons', status: wa2.status, me: wa2.me, pairingCode: wa2.pairingCode, qr: wa2.qr ? await QRCode.toDataURL(wa2.qr) : null }));
   app.post('/api/wa2/pair', auth, async (req, res) => { await requestPairing2(req.body.phone); res.json({ ok: true }); });
   app.post('/api/wa2/qr', auth, async (_, res) => { await requestQr2(); res.json({ ok: true }); });
   app.post('/api/wa2/logout', auth, async (_, res) => { await logoutWa2(); res.json({ ok: true }); });

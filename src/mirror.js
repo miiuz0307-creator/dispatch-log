@@ -33,12 +33,25 @@ const clean = t => String(t || '').replace(/[\u200e\u200f]/g, '').replace(/\n{3,
 
 function format(ev) {
   const btns = buttonsOfMsg(ev.msg);
+  const mode = getSetting('mirror_ui') || 'buttons';
   let out = `🤖 *דרייבוט*\n${clean(ev.text) || '(הודעה)'}`;
-  if (btns.length) {
+  if (btns.length && mode !== 'buttons') {
     out += '\n━━━━━━━━━━\n' + btns.map((b, i) => `*${i + 1}* ${clean(b.text)}${b.url || b.type?.url ? ' 🔗' : ''}`).join('\n');
-    out += '\n\n↩️ השב במספר כדי ללחוץ';
+    if (mode === 'numbers') out += '\n\n↩️ השב במספר כדי ללחוץ';
   }
-  return { text: out, n: btns.length };
+  const list = btns.map((b, i) => ({ id: `b|${ev.msg.id}|${i}`, title: clean(b.text) || String(i + 1), msgId: ev.msg.id }));
+  return { text: out, n: btns.length, list };
+}
+
+// לחיצה על כפתור / בחירה בסקר בוואטסאפ
+export async function handleButton(d, msgId, idx, reply) {
+  st(d.id).lastActive = Date.now();
+  if (busyDispatchers.has(d.id)) return reply('⏳ רגע — המערכת מתעדת עכשיו נסיעה שלך מהקבוצה. נסה שוב בעוד חצי דקה');
+  try {
+    const r = await mirrorClick(d, msgId, idx);
+    if (r?.alert) await reply('💬 ' + r.alert);
+    if (r?.url) await reply('🔗 ' + r.url);
+  } catch (e) { await reply('❌ ' + e.message); }
 }
 
 async function forward(d, s, ev) {
@@ -49,8 +62,8 @@ async function forward(d, s, ev) {
   if (prev === sig) return; // עריכה בלי שינוי אמיתי
   s.lastText.set(ev.msg.id, sig);
   if (s.lastText.size > 300) s.lastText.delete(s.lastText.keys().next().value);
-  const { text, n } = format(ev);
-  const waId = await sendWa(d.wa_phone, (prev ? '✏️ ' : '') + text);
+  const { text, n, list } = format(ev);
+  const waId = await sendWa(d.wa_phone, (prev ? '✏️ ' : '') + text, list);
   if (waId) { s.byWa.set(waId, ev.msg.id); if (s.byWa.size > 300) s.byWa.delete(s.byWa.keys().next().value); }
   if (n) s.lastMenu = { msgId: ev.msg.id, n };
 }

@@ -1,10 +1,11 @@
 // מספר וואטסאפ נפרד, רק ל"דרייבוט בוואטסאפ" (המראה). לא קשור לבוט של קבוצת מי קיבל.
-import makeWASocket, { useMultiFileAuthState, fetchLatestBaileysVersion, DisconnectReason, Browsers } from '@whiskeysockets/baileys';
+import makeWASocket, { useMultiFileAuthState, fetchLatestBaileysVersion, DisconnectReason, Browsers, generateWAMessageFromContent, proto, decryptPollVote, jidNormalizedUser } from '@whiskeysockets/baileys';
+import crypto from 'node:crypto';
 import pino from 'pino';
 import path from 'node:path';
 import fs from 'node:fs';
-import { DATA_DIR, Dispatchers } from './db.js';
-import { handlePrivate, setMirrorSender, startMirror } from './mirror.js';
+import { DATA_DIR, Dispatchers, getSetting } from './db.js';
+import { handlePrivate, handleButton, setMirrorSender, startMirror } from './mirror.js';
 
 const AUTH_DIR = path.join(DATA_DIR, 'wa2-auth');
 export const wa2 = { sock: null, status: 'disconnected', qr: null, pairingCode: null, me: null };
@@ -83,9 +84,18 @@ export async function startWa2() {
           const jid = m.key.remoteJid || '';
           if (m.key.fromMe || !(jid.endsWith('@s.whatsapp.net') || jid.endsWith('@lid'))) continue;
           if (type !== 'notify' && Date.now() / 1000 - Number(m.messageTimestamp || 0) > 600) continue;
+          const phone = await phoneOf(sock, m.key);
+          // לחיצה על כפתור (interactive) או הצבעה בסקר
+          const choice = buttonChoice(m) || pollChoice(sock, m);
+          if (choice) {
+            const dd = phone ? Dispatchers.byWa(phone) : null;
+            const reply = async t => { const r = await sock.sendMessage(jid, { text: t }); if (r?.key?.id) sent.set(r.key.id, r.message); };
+            console.log('mirror button', phone, JSON.stringify(choice));
+            if (dd && dd.active) await handleButton(dd, choice.msgId, choice.idx, reply);
+            continue;
+          }
           const text = textOf(m).trim();
           if (!text) continue;
-          const phone = await phoneOf(sock, m.key);
           const d = phone ? Dispatchers.byWa(phone) : null;
           console.log('mirror msg', phone || jid, d ? d.name : 'not dispatcher', text.slice(0, 30));
           const reply = async t => { const r = await sock.sendMessage(jid, { text: t }); if (r?.key?.id) sent.set(r.key.id, r.message); };
@@ -99,11 +109,85 @@ export async function startWa2() {
   } finally { starting = false; }
 }
 
-setMirrorSender(async (phone, text) => {
+// ---- כפתורים (לא רשמי) ----
+// מצב: 'buttons' — כפתורים אמיתיים (interactive), 'poll' — סקר לבחירה, 'numbers' — רק מספרים
+const uiMode = () => getSetting('mirror_ui') || 'buttons';
+const keep = (id, message) => { sent.set(id, message); if (sent.size > 2000) sent.delete(sent.keys().next().value); };
+const polls = new Map(); // pollMsgId -> { msgId, options, secret }
+
+function buttonChoice(m) {
+  const r = m.message?.interactiveResponseMessage?.nativeFlowResponseMessage
+    || m.message?.viewOnceMessage?.message?.interactiveResponseMessage?.nativeFlowResponseMessage;
+  const legacy = m.message?.buttonsResponseMessage?.selectedButtonId || m.message?.templateButtonReplyMessage?.selectedId
+    || m.message?.listResponseMessage?.singleSelectReply?.selectedRowId;
+  let id = legacy;
+  if (r?.paramsJson) { try { id = JSON.parse(r.paramsJson).id; } catch {} }
+  const mm = String(id || '').match(/^b\|(\d+)\|(\d+)$/);
+  return mm ? { msgId: Number(mm[1]), idx: Number(mm[2]) } : null;
+}
+
+function pollChoice(sock, m) {
+  const pu = m.message?.pollUpdateMessage;
+  if (!pu) return null;
+  const p = polls.get(pu.pollCreationMessageKey?.id);
+  if (!p) return null;
+  const me = [sock.user?.id, sock.user?.lid].filter(Boolean).map(jidNormalizedUser);
+  const voters = [m.key.remoteJid, m.key.remoteJidAlt, m.key.senderPn].filter(Boolean).map(jidNormalizedUser);
+  for (const creator of me) for (const voter of voters) {
+    try {
+      const v = decryptPollVote(pu.vote, { pollCreatorJid: creator, pollMsgId: pu.pollCreationMessageKey.id, pollEncKey: p.secret, voterJid: voter });
+      const sel = (v.selectedOptions || []).map(b => Buffer.from(b).toString('hex'));
+      const idx = p.options.findIndex(o => sel.includes(crypto.createHash('sha256').update(o).digest('hex')));
+      if (idx >= 0) return { msgId: p.msgId, idx };
+      if (!sel.length) return null; // הצבעה בוטלה
+    } catch {}
+  }
+  return null;
+}
+
+async function sendInteractive(sock, jid, text, btns) {
+  const nf = btns.length <= 3
+    ? btns.map(b => ({ name: 'quick_reply', buttonParamsJson: JSON.stringify({ display_text: b.title.slice(0, 20), id: b.id }) }))
+    : [{ name: 'single_select', buttonParamsJson: JSON.stringify({ title: 'בחר פעולה', sections: [{ title: 'פעולות', rows: btns.map(b => ({ header: '', title: b.title.slice(0, 24), description: '', id: b.id })) }] }) }];
+  const content = { viewOnceMessage: { message: {
+    messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
+    interactiveMessage: proto.Message.InteractiveMessage.create({
+      body: proto.Message.InteractiveMessage.Body.create({ text }),
+      footer: proto.Message.InteractiveMessage.Footer.create({ text: '🤖 דרייבוט' }),
+      nativeFlowMessage: proto.Message.InteractiveMessage.NativeFlowMessage.create({ buttons: nf, messageParamsJson: '' }),
+    }),
+  } } };
+  const msg = generateWAMessageFromContent(jid, content, { userJid: sock.user.id });
+  await sock.relayMessage(jid, msg.message, {
+    messageId: msg.key.id,
+    additionalNodes: [{ tag: 'biz', attrs: {}, content: [{ tag: 'interactive', attrs: { type: 'native_flow', v: '1' }, content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }] }] }],
+  });
+  keep(msg.key.id, msg.message);
+  return msg.key.id;
+}
+
+setMirrorSender(async (phone, text, btns = []) => {
   if (!wa2.sock || wa2.status !== 'open') return null;
+  const sock = wa2.sock;
+  const jid = `${phone}@s.whatsapp.net`;
   try {
-    const r = await wa2.sock.sendMessage(`${phone}@s.whatsapp.net`, { text });
-    if (r?.key?.id) { sent.set(r.key.id, r.message); if (sent.size > 2000) sent.delete(sent.keys().next().value); }
+    const mode = uiMode();
+    if (btns.length && mode === 'buttons') {
+      try { return await sendInteractive(sock, jid, text, btns); }
+      catch (e) { console.log('interactive failed, falling back', e.message); }
+    }
+    const r = await sock.sendMessage(jid, { text });
+    if (r?.key?.id) keep(r.key.id, r.message);
+    if (btns.length && mode === 'poll') {
+      const options = [...new Set(btns.slice(0, 12).map((b, i) => `${i + 1}. ${b.title}`.slice(0, 100)))];
+      const pr = await sock.sendMessage(jid, { poll: { name: 'בחר פעולה 👇', values: options, selectableCount: 1 } });
+      if (pr?.key?.id) {
+        keep(pr.key.id, pr.message);
+        const secret = pr.message?.messageContextInfo?.messageSecret;
+        polls.set(pr.key.id, { msgId: btns[0].msgId, options, secret });
+        if (polls.size > 500) polls.delete(polls.keys().next().value);
+      }
+    }
     return r?.key?.id || null;
   } catch (e) { console.log('mirror send fail', e.message); return null; }
 });
