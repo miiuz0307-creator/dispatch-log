@@ -83,13 +83,23 @@ export async function startWa2() {
         try {
           const jid = m.key.remoteJid || '';
           if (m.key.fromMe || !(jid.endsWith('@s.whatsapp.net') || jid.endsWith('@lid'))) continue;
+          console.log('mirror in', type, jid, m.key.remoteJidAlt || '', Object.keys(m.message || {}).join(','));
           if (type !== 'notify' && Date.now() / 1000 - Number(m.messageTimestamp || 0) > 600) continue;
           const phone = await phoneOf(sock, m.key);
           const reply0 = async t => { const r = await sock.sendMessage(jid, { text: t }); if (r?.key?.id) sent.set(r.key.id, r.message); };
-          // מנהל: אישור / דחייה של בקשת הצטרפות
-          if (phone && isAdminPhone(phone)) {
+          // מנהל: אישור / דחייה של בקשת הצטרפות.
+          // מזהים מנהל לפי המספר, או לפי זה שהלחיצה/התשובה היא על הודעת בקשה שנשלחה למנהל (כשוואטסאפ מסתיר את המספר)
+          {
             const jr = joinChoice(m, textOf(m).trim());
-            if (jr) { await decideJoin(jr.phone, jr.ok, reply0); continue; }
+            const ctx = m.message?.interactiveResponseMessage?.contextInfo?.stanzaId || m.message?.extendedTextMessage?.contextInfo?.stanzaId
+              || m.message?.buttonsResponseMessage?.contextInfo?.stanzaId || m.message?.listResponseMessage?.contextInfo?.stanzaId;
+            const onRequest = ctx && reqByWa.has(ctx);
+            if (jr) console.log('join decision', phone || jid, jr.ok ? 'approve' : 'reject', jr.phone, 'admin:', !!(phone && isAdminPhone(phone)), 'onRequest:', !!onRequest);
+            if (jr && ((phone && isAdminPhone(phone)) || onRequest)) {
+              if (phone && isAdminPhone(phone)) adminJids.add(jid);
+              await decideJoin(jr.phone, jr.ok, reply0); continue;
+            }
+            if (jr && adminJids.has(jid)) { await decideJoin(jr.phone, jr.ok, reply0); continue; }
           }
           // לחיצה על כפתור (interactive) או הצבעה בסקר
           const choice = buttonChoice(m) || pollChoice(sock, m);
@@ -123,6 +133,7 @@ export async function startWa2() {
 const adminList = () => (getSetting('admin_phones') || process.env.ADMIN_PHONES || '972532306885').split(/[,\s]+/).filter(Boolean).map(waIntl);
 const isAdminPhone = p => adminList().includes(waIntl(p));
 const reqByWa = new Map(); // הודעת הבקשה אצל המנהל -> מספר המבקש
+const adminJids = new Set(); // הצ'אטים של המנהלים (גם אם מופיעים כ-LID)
 const local = p => String(p).replace(/^972/, '0');
 
 function joinChoice(m, text) {
@@ -158,6 +169,7 @@ async function joinRequest(phone, name, reply) {
 }
 
 async function decideJoin(phone, ok, replyAdmin) {
+  console.log('decideJoin', phone, ok);
   const key = 'joinreq:' + phone;
   const req = JSON.parse(getSetting(key) || 'null') || { name: '' };
   setSetting(key, JSON.stringify({ ...req, status: ok ? 'approved' : 'rejected', at: Date.now() }));
@@ -171,7 +183,8 @@ async function decideJoin(phone, ok, replyAdmin) {
   if (!d) return replyAdmin('❌ לא הצלחתי להוסיף את המספר');
   if (!d.active) Dispatchers.update(d.id, { active: 1 });
   setSetting('approved:' + d.id, '1');
-  await wa2.sock?.sendMessage(jid, { text: '✅ אושרת!\n\n' + connectText(Dispatchers.byId(d.id)) }).catch(() => {});
+  const sentOk = await wa2.sock?.sendMessage(jid, { text: '✅ אושרת!\n\n' + connectText(Dispatchers.byId(d.id)) }).then(() => true).catch(e => { console.log('approve send failed', e.message); return false; });
+  if (!sentOk) return replyAdmin(`⚠️ אושר: ${d.name}, אבל לא הצלחתי לשלוח לו את הקישור. הקישור: ${(process.env.PUBLIC_URL || '').replace(/\/$/, '')}/c/${d.token}`);
   await replyAdmin(`✅ אושר: ${d.name} (${local(phone)}) — נשלח לו קישור`);
 }
 
