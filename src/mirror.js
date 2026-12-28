@@ -55,11 +55,18 @@ function format(ev) {
     if (mode === 'numbers') out += '\n\n↩️ השב במספר כדי ללחוץ';
   }
   const list = btns.map((b, i) => ({ id: `b|${ev.msg.id}|${i}`, title: clean(b.text) || String(i + 1), msgId: ev.msg.id }));
+  // פקודות שהדרייבוט כותב בטקסט ("📣 | נק • נסיעה קיימת") — גם הן כפתורים, שולחים את הפקודה
+  for (const mm of clean(ev.text).matchAll(/\|\s*([א-ת]{1,4})\s*[•·]\s*([^\n]+)/g)) {
+    const cmd = mm[1], title = `${cmd} • ${mm[2].trim()}`;
+    if (list.some(x => x.title.includes(`${cmd} •`) || x.cmd === cmd)) continue;
+    list.push({ id: `c|${cmd}`, title, cmd, msgId: ev.msg.id });
+  }
   return { text: out, n: btns.length, list };
 }
 
 // לחיצה על כפתור / בחירה בסקר בוואטסאפ
-export async function handleButton(d, msgId, idx, reply) {
+export async function handleButton(d, msgId, idx, reply, cmd) {
+  if (cmd) return handlePrivate(d, cmd, null, reply); // פקודת טקסט (נ, נק, ס...) — נשלחת לדרייבוט
   st(d.id).lastActive = Date.now();
   if (busyDispatchers.has(d.id)) return reply('⏳ רגע — המערכת מתעדת עכשיו נסיעה שלך מהקבוצה. נסה שוב בעוד חצי דקה');
   try {

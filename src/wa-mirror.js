@@ -107,7 +107,7 @@ export async function startWa2() {
             const dd = phone ? Dispatchers.byWa(phone) : null;
             const reply = async t => { const r = await sock.sendMessage(jid, { text: t }); if (r?.key?.id) sent.set(r.key.id, r.message); };
             console.log('mirror button', phone, JSON.stringify(choice));
-            if (dd && dd.active) await handleButton(dd, choice.msgId, choice.idx, reply);
+            if (dd && dd.active) await handleButton(dd, choice.msgId, choice.idx, reply, choice.cmd);
             continue;
           }
           const text = textOf(m).trim();
@@ -201,6 +201,8 @@ function buttonChoice(m) {
     || m.message?.listResponseMessage?.singleSelectReply?.selectedRowId;
   let id = legacy;
   if (r?.paramsJson) { try { id = JSON.parse(r.paramsJson).id; } catch {} }
+  const mc = String(id || '').match(/^c\|([א-ת]{1,4})$/);
+  if (mc) return { cmd: mc[1] };
   const mm = String(id || '').match(/^b\|(\d+)\|(\d+)$/);
   return mm ? { msgId: Number(mm[1]), idx: Number(mm[2]) } : null;
 }
@@ -217,7 +219,12 @@ function pollChoice(sock, m) {
       const v = decryptPollVote(pu.vote, { pollCreatorJid: creator, pollMsgId: pu.pollCreationMessageKey.id, pollEncKey: p.secret, voterJid: voter });
       const sel = (v.selectedOptions || []).map(b => Buffer.from(b).toString('hex'));
       const idx = p.options.findIndex(o => sel.includes(crypto.createHash('sha256').update(o).digest('hex')));
-      if (idx >= 0) return { msgId: p.msgId, idx };
+      if (idx >= 0) {
+        const b = p.btns?.[idx];
+        if (b?.cmd) return { cmd: b.cmd };
+        const mb = String(b?.id || '').match(/^b\|(\d+)\|(\d+)$/);
+        return mb ? { msgId: Number(mb[1]), idx: Number(mb[2]) } : { msgId: p.msgId, idx };
+      }
       if (!sel.length) return null; // הצבעה בוטלה
     } catch {}
   }
@@ -227,7 +234,10 @@ function pollChoice(sock, m) {
 async function sendInteractive(sock, jid, text, btns) {
   const nf = btns.length <= 3
     ? btns.map(b => ({ name: 'quick_reply', buttonParamsJson: JSON.stringify({ display_text: b.title.slice(0, 20), id: b.id }) }))
-    : [{ name: 'single_select', buttonParamsJson: JSON.stringify({ title: 'בחר פעולה', sections: [{ title: 'פעולות', rows: btns.map(b => ({ header: '', title: b.title.slice(0, 24), description: '', id: b.id })) }] }) }];
+    : [{ name: 'single_select', buttonParamsJson: JSON.stringify({ title: '📋 כל הפעולות', sections: [
+        { title: 'כפתורים', rows: btns.filter(b => !b.cmd).map(b => ({ header: '', title: b.title.slice(0, 24), description: b.title.length > 24 ? b.title.slice(24, 96) : '', id: b.id })) },
+        { title: 'פקודות דרייבוט', rows: btns.filter(b => b.cmd).map(b => ({ header: '', title: b.title.slice(0, 24), description: b.title.length > 24 ? b.title.slice(24, 96) : '', id: b.id })) },
+      ].filter(x => x.rows.length).map(x => ({ ...x, rows: x.rows.slice(0, 10) })) }) }];
   const content = { viewOnceMessage: { message: {
     messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
     interactiveMessage: proto.Message.InteractiveMessage.create({
@@ -271,12 +281,13 @@ setMirrorSender(async (phone, text, btns = []) => {
     const r = await sock.sendMessage(jid, { text });
     if (r?.key?.id) keep(r.key.id, r.message);
     if (btns.length && mode === 'poll') {
-      const options = [...new Set(btns.slice(0, 12).map((b, i) => `${i + 1}. ${b.title}`.slice(0, 100)))];
+      const pb = btns.slice(0, 12);
+      const options = pb.map((b, i) => `${i + 1}. ${b.title}`.slice(0, 100));
       const pr = await sock.sendMessage(jid, { poll: { name: 'בחר פעולה 👇', values: options, selectableCount: 1 } });
       if (pr?.key?.id) {
         keep(pr.key.id, pr.message);
         const secret = pr.message?.messageContextInfo?.messageSecret;
-        polls.set(pr.key.id, { msgId: btns[0].msgId, options, secret });
+        polls.set(pr.key.id, { msgId: btns[0].msgId, options, secret, btns: pb });
         if (polls.size > 500) polls.delete(polls.keys().next().value);
       }
     }
