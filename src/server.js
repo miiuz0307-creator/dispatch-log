@@ -20,7 +20,7 @@ function tgErr(e) {
   return m;
 }
 import { logs, enqueue } from './flow.js';
-import { wa2, requestPairing2, logoutWa2 } from './wa-mirror.js';
+import { wa2, requestPairing2, requestQr2, logoutWa2 } from './wa-mirror.js';
 import { inviteAll } from './mirror.js';
 
 const PASSWORD = process.env.ADMIN_PASSWORD || 'admin8080';
@@ -58,6 +58,7 @@ export function startServer() {
   });
   app.get('/api/wa2', auth, async (_, res) => res.json({ status: wa2.status, me: wa2.me, pairingCode: wa2.pairingCode, qr: wa2.qr ? await QRCode.toDataURL(wa2.qr) : null }));
   app.post('/api/wa2/pair', auth, async (req, res) => { await requestPairing2(req.body.phone); res.json({ ok: true }); });
+  app.post('/api/wa2/qr', auth, async (_, res) => { await requestQr2(); res.json({ ok: true }); });
   app.post('/api/wa2/logout', auth, async (_, res) => { await logoutWa2(); res.json({ ok: true }); });
   let inviting = false;
   app.post('/api/wa2/invite', auth, async (_, res) => {

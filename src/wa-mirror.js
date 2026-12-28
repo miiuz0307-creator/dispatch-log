@@ -9,6 +9,7 @@ import { handlePrivate, setMirrorSender, startMirror } from './mirror.js';
 const AUTH_DIR = path.join(DATA_DIR, 'wa2-auth');
 export const wa2 = { sock: null, status: 'disconnected', qr: null, pairingCode: null, me: null };
 let pairingPhone = null;
+let wantQr = false;
 let starting = false;
 const sent = new Map();
 
@@ -18,6 +19,9 @@ export function requestPairing2(phone) {
   pairingPhone = d; wa2.pairingCode = null;
   return restart();
 }
+// חיבור בסריקת ברקוד (QR) במקום קוד
+export function requestQr2() { pairingPhone = null; wantQr = true; wa2.pairingCode = null; return restart(); }
+
 export async function logoutWa2() {
   try { await wa2.sock?.logout(); } catch {}
   fs.rmSync(AUTH_DIR, { recursive: true, force: true });
@@ -39,7 +43,7 @@ async function phoneOf(sock, key) {
 export async function startWa2() {
   if (starting) return;
   // לא מתחילים עד שמבקשים לחבר מספר (אין חיבור שמור)
-  if (!fs.existsSync(path.join(AUTH_DIR, 'creds.json')) && !pairingPhone) { wa2.status = 'disconnected'; return; }
+  if (!fs.existsSync(path.join(AUTH_DIR, 'creds.json')) && !pairingPhone && !wantQr) { wa2.status = 'disconnected'; return; }
   starting = true;
   try {
     fs.mkdirSync(AUTH_DIR, { recursive: true });
@@ -61,7 +65,7 @@ export async function startWa2() {
         }
       }
       if (u.connection === 'open') {
-        wa2.status = 'open'; wa2.qr = null; wa2.pairingCode = null; pairingPhone = null;
+        wa2.status = 'open'; wa2.qr = null; wa2.pairingCode = null; pairingPhone = null; wantQr = false;
         wa2.me = sock.user?.id?.split(':')[0];
         console.log('WA2 (mirror) connected', wa2.me);
       }
