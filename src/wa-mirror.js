@@ -235,9 +235,8 @@ async function sendInteractive(sock, jid, text, btns) {
   const nf = btns.length <= 3
     ? btns.map(b => ({ name: 'quick_reply', buttonParamsJson: JSON.stringify({ display_text: b.title.slice(0, 20), id: b.id }) }))
     : [{ name: 'single_select', buttonParamsJson: JSON.stringify({ title: '📋 כל הפעולות', sections: [
-        { title: 'כפתורים', rows: btns.filter(b => !b.cmd).map(b => ({ header: '', title: b.title.slice(0, 24), description: b.title.length > 24 ? b.title.slice(24, 96) : '', id: b.id })) },
-        { title: 'פקודות דרייבוט', rows: btns.filter(b => b.cmd).map(b => ({ header: '', title: b.title.slice(0, 24), description: b.title.length > 24 ? b.title.slice(24, 96) : '', id: b.id })) },
-      ].filter(x => x.rows.length).map(x => ({ ...x, rows: x.rows.slice(0, 10) })) }) }];
+        { title: 'תפריט', rows: btns.slice(0, 10).map(b => ({ header: '', title: b.title.slice(0, 24), description: (b.desc || (b.title.length > 24 ? b.title.slice(24) : '')).slice(0, 72), id: b.id })) },
+      ] }) }];
   const content = { viewOnceMessage: { message: {
     messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
     interactiveMessage: proto.Message.InteractiveMessage.create({

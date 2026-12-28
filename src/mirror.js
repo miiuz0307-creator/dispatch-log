@@ -49,19 +49,51 @@ const clean = t => String(t || '').replace(/[\u200e\u200f]/g, '').replace(/\n{3,
 function format(ev) {
   const btns = buttonsOfMsg(ev.msg);
   const mode = getSetting('mirror_ui') || 'buttons';
-  let out = `🤖 *דרייבוט*\n${clean(ev.text) || '(הודעה)'}`;
-  if (btns.length && mode !== 'buttons') {
-    out += '\n━━━━━━━━━━\n' + btns.map((b, i) => `*${i + 1}* ${clean(b.text)}${b.url || b.type?.url ? ' 🔗' : ''}`).join('\n');
+  const lines = clean(ev.text).split('\n');
+  const RE_CMD = /^\s*(\S*)\s*\|\s*([א-ת]{1,4})\s*[•·]\s*(.+)$/;   // "📣 | נק • נסיעה קיימת"
+  const RE_ITEM = /^\s*(\S*)\s*\|\s*([^•·|]{2,40})$/;             // "⚙️ | הגדרות סדרן" (בלי פקודה)
+  const isSep = l => /^[\s—–\-_•.]*$/.test(l);
+  const head = [], items = [];
+  let inMenu = false;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (/לכל הפעולות/.test(l)) { inMenu = true; continue; }
+    const mc = l.match(RE_CMD);
+    const mi = !mc && inMenu ? l.match(RE_ITEM) : null;
+    if (mc || mi) {
+      inMenu = true;
+      // שורת התיאור שמתחת לפקודה
+      let desc = '';
+      let j = i + 1;
+      while (j < lines.length && isSep(lines[j])) j++;
+      if (j < lines.length && !RE_CMD.test(lines[j]) && !RE_ITEM.test(lines[j])) { desc = lines[j].trim(); i = j; }
+      items.push(mc ? { emoji: mc[1], cmd: mc[2], label: mc[3].trim(), desc } : { emoji: mi[1], cmd: null, label: mi[2].trim(), desc });
+      continue;
+    }
+    if (inMenu && isSep(l)) continue;
+    head.push(l);
+  }
+  const headText = head.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+
+  // הכפתורים: כפתורים אמיתיים של הדרייבוט + פקודות מהטקסט, בלי כפילויות
+  const list = btns.map((b, i) => {
+    const t = clean(b.text);
+    const m = t.match(RE_CMD);
+    const it = m && items.find(x => x.cmd === m[2]);
+    return { id: `b|${ev.msg.id}|${i}`, title: m ? `${m[1]} ${m[2]} • ${m[3]}`.trim() : (t || String(i + 1)), desc: it?.desc || '', cmd: m?.[2], msgId: ev.msg.id };
+  });
+  for (const it of items) {
+    if (!it.cmd) continue; // פריט בלי פקודה (הגדרות סדרן) — אין מה לשלוח
+    if (list.some(x => x.cmd === it.cmd)) continue;
+    list.push({ id: `c|${it.cmd}`, title: `${it.emoji} ${it.cmd} • ${it.label}`.trim(), desc: it.desc, cmd: it.cmd, msgId: ev.msg.id });
+  }
+
+  let out = `🤖 *דרייבוט*\n${headText || '(הודעה)'}`;
+  if (list.length && mode !== 'buttons') {
+    out += '\n━━━━━━━━━━\n' + list.map((b, i) => `*${i + 1}* ${b.title}${b.desc ? `\n     _${b.desc}_` : ''}`).join('\n');
     if (mode === 'numbers') out += '\n\n↩️ השב במספר כדי ללחוץ';
   }
-  const list = btns.map((b, i) => ({ id: `b|${ev.msg.id}|${i}`, title: clean(b.text) || String(i + 1), msgId: ev.msg.id }));
-  // פקודות שהדרייבוט כותב בטקסט ("📣 | נק • נסיעה קיימת") — גם הן כפתורים, שולחים את הפקודה
-  for (const mm of clean(ev.text).matchAll(/\|\s*([א-ת]{1,4})\s*[•·]\s*([^\n]+)/g)) {
-    const cmd = mm[1], title = `${cmd} • ${mm[2].trim()}`;
-    if (list.some(x => x.title.includes(`${cmd} •`) || x.cmd === cmd)) continue;
-    list.push({ id: `c|${cmd}`, title, cmd, msgId: ev.msg.id });
-  }
-  return { text: out, n: btns.length, list };
+  return { text: out, n: list.length, list };
 }
 
 // לחיצה על כפתור / בחירה בסקר בוואטסאפ
@@ -87,7 +119,8 @@ async function forward(d, s, ev) {
   const { text, n, list } = format(ev);
   const waId = await sendWa(d.wa_phone, (prev ? '✏️ ' : '') + text, list);
   if (waId) { s.byWa.set(waId, ev.msg.id); if (s.byWa.size > 300) s.byWa.delete(s.byWa.keys().next().value); }
-  if (n) s.lastMenu = { msgId: ev.msg.id, n };
+  if (n) s.lastMenu = { msgId: ev.msg.id, n, list };
+  if (waId && n) { s.listByWa = s.listByWa || new Map(); s.listByWa.set(waId, list); if (s.listByWa.size > 300) s.listByWa.delete(s.listByWa.keys().next().value); }
 }
 
 async function pollOne(d) {
@@ -143,15 +176,12 @@ export async function handlePrivate(d, text, quotedWaId, reply) {
 
   // מספר = לחיצה על כפתור (של ההודעה שעליה השבת, או של התפריט האחרון)
   const num = t.match(/^(\d{1,2})$/);
-  const target = quotedWaId && s.byWa.get(quotedWaId) ? s.byWa.get(quotedWaId) : s.lastMenu?.msgId;
-  const menuN = quotedWaId && s.byWa.get(quotedWaId) ? 99 : (s.lastMenu?.n || 0);
-  if (num && target && Number(num[1]) >= 1 && Number(num[1]) <= menuN) {
-    try {
-      const r = await mirrorClick(d, target, Number(num[1]) - 1);
-      if (r?.alert) await reply('💬 ' + r.alert);
-      if (r?.url) await reply('🔗 ' + r.url);
-    } catch (e) { await reply('❌ ' + e.message); }
-    return;
+  const list = (quotedWaId && s.listByWa?.get(quotedWaId)) || s.lastMenu?.list || [];
+  if (num && Number(num[1]) >= 1 && Number(num[1]) <= list.length) {
+    const it = list[Number(num[1]) - 1];
+    const mb = String(it.id).match(/^b\|(\d+)\|(\d+)$/);
+    if (mb) return handleButton(d, Number(mb[1]), Number(mb[2]), reply);
+    if (it.cmd) { try { await mirrorSend(d, it.cmd); } catch (e) { await reply('❌ ' + e.message); } return; }
   }
   // אחרת — הטקסט עובר כמו שהוא לדרייבוט
   try { await mirrorSend(d, t); } catch (e) { await reply('❌ לא נשלח לדרייבוט: ' + (e.errorMessage || e.message)); }
