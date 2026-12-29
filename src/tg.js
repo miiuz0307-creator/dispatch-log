@@ -538,6 +538,11 @@ export function richParts(msg) {
     }
     if (cn === 'PageBlockDivider') { seq.push({ kind: 'sep' }); return; }
     if (b.text && typeof b.text === 'object') {
+      // כפתור בתוך הטקסט (TextButton) — למשל ברשימות עם תיבות סימון
+      const tbs = [];
+      const findTB = rt => { if (!rt || typeof rt !== 'object') return; if (Array.isArray(rt)) return rt.forEach(findTB); if (rt.className === 'TextButton') { tbs.push(rt); return; } if (Array.isArray(rt.texts)) rt.texts.forEach(findTB); else if (rt.text && typeof rt.text === 'object') findTB(rt.text); };
+      findTB(b.text);
+      for (const tb of tbs) seq.push({ kind: 'btn', text: richToText(tb.text).trim(), type: tb.type });
       const t = richToText(b.text).trim();
       if (t) seq.push({ kind: 'text', text: t, inDetails });
     }
