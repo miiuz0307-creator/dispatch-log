@@ -210,10 +210,16 @@ async function stopSearch(d, to, reply) {
 // עריכות: הדרייבוט מעדכן את הודעת הפרסום כל כמה שניות (מונים, זמן). לא שולחים הודעה על כל עריכה:
 // מתעלמים משינוי של מספרים בלבד, מחכים שההודעה תירגע, ולכל היותר 3 עדכונים להודעה.
 const EDIT_QUIET_MS = 20e3, EDIT_MAX = 3;
+// הודעת פרסום "חיה": הדרייבוט מעדכן אותה כל רגע (תגבור 1→8, מונים). בוואטסאפ עורכים את אותה הודעה במקום לשלוח חדשה.
+const RE_LIVE = /מחפש עבורך|הפרסום|תגבור|בטיפול כבר|נשלח עד עכשיו|הנסיעה נשלחה|ממשיך כעת לאתר/;
+const LIVE_EDIT_MS = 5000, LIVE_MAX_AGE = 14 * 60e3; // וואטסאפ מאפשר לערוך הודעה עד 15 דקות
 async function forward(d, s, ev, which = 'drive') {
   rememberStop(d, which, ev.msg);
   dumpRich(ev.msg);
   const tkey = which + ':' + ev.msg.id;
+  s.live = s.live || new Map();
+  const live = s.live.get(tkey);
+  if (live && Date.now() - live.at < LIVE_MAX_AGE) return liveUpdate(d, s, ev, which, live);
   const prev = s.lastText.get(tkey);
   const txt = clean(ev.text);
   const btnSig = buttonsOfMsg(ev.msg).map(b => b.text).join('|');
@@ -221,27 +227,37 @@ async function forward(d, s, ev, which = 'drive') {
   if (prev === sig) return; // עריכה בלי שינוי אמיתי (רק מספרים / זמן)
   s.lastText.set(tkey, sig);
   if (s.lastText.size > 300) s.lastText.delete(s.lastText.keys().next().value);
-  if (prev === undefined) return sendNow(d, s, ev, which, false);
+  if (prev === undefined) return sendNow(d, s, ev, which, false, tkey);
   s.edits = s.edits || new Map();
   const e = s.edits.get(tkey) || { n: 0 };
   if (e.n >= EDIT_MAX) return;
   e.ev = ev;
   clearTimeout(e.timer);
-  e.timer = setTimeout(() => { e.n++; sendNow(d, s, e.ev, which, true).catch(err => console.log('edit fwd', err.message)); }, EDIT_QUIET_MS);
+  e.timer = setTimeout(() => { e.n++; sendNow(d, s, e.ev, which, true, tkey).catch(err => console.log('edit fwd', err.message)); }, EDIT_QUIET_MS);
   s.edits.set(tkey, e);
   if (s.edits.size > 200) s.edits.delete(s.edits.keys().next().value);
 }
-async function sendNow(d, s, ev, which, isEdit) {
-  const { text, n, list, menuTitle } = format(ev, which);
-  if (!n && /\(הודעה\)\s*$/.test(text) && text.split('\n').length <= 2) return; // הודעה ריקה (סטיקר / אנימציה) — לא שולחים
-  const raw = clean(ev.text);
-  if (/שלח לי כעת את הטקסט/.test(raw)) s.expectRide = Date.now();
-  // שרשור: הודעות של אותה נסיעה מצטטות את הנסיעה (כמו בדרייבוט המקורי בוואטסאפ)
-  const r = s.ride && Date.now() - s.ride.at < 3 * 3600e3 ? s.ride : null;
-  const ids = [...raw.matchAll(/נסיעה\s*(?:מספר\s*)?(\d{6,})/g)].map(x => x[1]);
-  const related = r && which === r.which && ((r.title && raw.includes(r.title)) || ids.some(x => r.ids.has(x)) || (!r.first && Date.now() - r.at < 90e3));
-  const opt = related ? (r.first ? { quoteId: r.first } : { quote: r.user }) : {};
-  // הסבר קצר כשהדרייבוט כותב "הפרסום הסתיים" — שלא ייראה כאילו לא פורסם
+
+// עדכון הודעה חיה: עריכה של אותה הודעה (לכל היותר כל 3.5 שניות); כפתורים חדשים — הודעת כפתורים חדשה
+function liveUpdate(d, s, ev, which, live) {
+  live.ev = ev;
+  if (live.timer) return;
+  const wait = Math.max(0, LIVE_EDIT_MS - (Date.now() - (live.lastEdit || 0)));
+  live.timer = setTimeout(async () => {
+    live.timer = null; live.lastEdit = Date.now();
+    try {
+      const { text, n, list, menuTitle } = format(live.ev, which);
+      const raw = clean(live.ev.text);
+      const body = liveText(text, raw);
+      if (body !== live.text) { live.text = body; await sendWa(d.wa_phone, body, [], null, { edit: live.textId }); }
+      const bsig = (list || []).map(x => x.title).join('|');
+      if (n && bsig !== live.btnSig) { live.btnSig = bsig; await sendButtons(d, s, which, live.ev, list, menuTitle, live.textId); }
+      reactFor(d, s, raw);
+    } catch (e) { console.log('live edit', e.message); }
+  }, wait);
+}
+function liveText(text, raw) {
+  // בהודעה החיה הכפתורים נשלחים בנפרד — מורידים את רשימת הכפתורים מהטקסט (במצב מספרים)
   let note = '';
   if (/הפרסום הסתיים/.test(raw)) {
     const g = (raw.match(/(\d[\d,]*)\s*קבוצות וירטואליות/) || [])[1], pub = (raw.match(/(\d[\d,]*)\s*קבוצות ציבוריות/) || [])[1];
@@ -249,13 +265,52 @@ async function sendNow(d, s, ev, which, isEdit) {
     note = `\n\nℹ️ *הנסיעה פורסמה*${g ? ` ל-${g} קבוצות וירטואליות` : ''}${pub ? ` ו-${pub} ציבוריות` : ''}${free ? ` (${free} נהגים פנויים)` : ''}.` +
       (asked === '0' ? '\nסבב הפרסום הסתיים ועוד אף נהג לא ביקש — הנסיעה שמורה ברשימת הפתוחות. *אין צורך לפרסם שוב.*' : '');
   }
-  const waId = await sendWa(d.wa_phone, (isEdit && !related ? '✏️ *עדכון* · ' : '') + text + note, list, menuTitle, opt);
-  if (related) {
-    if (!r.first && waId) r.first = waId;
-    ids.forEach(x => r.ids.add(x));
-    const emoji = /בוטלה/.test(raw) ? '❌' : /נשלח לנהג/.test(raw) ? '✅' : /הפרסום הסתיים|החיפוש הסתיים|הפרסום נעצר|חיפוש הנהג .*הסתיים/.test(raw) ? '🟠' : /מחפש עבורך|מפורסם|בפרסום/.test(raw) ? '🔎' : null;
-    if (emoji && emoji !== r.emoji && r.user?.key) { r.emoji = emoji; await sendWa(d.wa_phone, '', [], null, { react: { key: r.user.key, emoji } }); }
+  return text.split('\n━━━━━━━━━━\n*1*')[0] + note;
+}
+async function sendButtons(d, s, which, ev, list, menuTitle, quoteId) {
+  const waId = await sendWa(d.wa_phone, '⚙️ *ביצוע פעולות לנסיעה*', list, menuTitle, { quoteId });
+  if (waId) {
+    s.byWa.set(waId, which);
+    s.listByWa = s.listByWa || new Map(); s.listByWa.set(waId, list);
   }
+  s.lastMenu = { msgId: ev.msg.id, n: list.length, list };
+}
+function rideCtx(s, raw, which) {
+  const r = s.ride && Date.now() - s.ride.at < 3 * 3600e3 ? s.ride : null;
+  const ids = [...raw.matchAll(/נסיעה\s*(?:מספר\s*)?(\d{6,})/g)].map(x => x[1]);
+  const related = !!(r && which === r.which && ((r.title && raw.includes(r.title)) || ids.some(x => r.ids.has(x)) || (!r.first && Date.now() - r.at < 90e3)));
+  if (related) ids.forEach(x => r.ids.add(x));
+  return { r: related ? r : null };
+}
+async function reactFor(d, s, raw) {
+  const r = s.ride; if (!r?.user?.key) return;
+  const emoji = /בוטלה/.test(raw) ? '❌' : /נשלח לנהג/.test(raw) ? '✅' : /הפרסום הסתיים|החיפוש הסתיים|הפרסום נעצר|חיפוש הנהג .*הסתיים/.test(raw) ? '🟠' : /מחפש עבורך|מפורסם|בפרסום|תגבור/.test(raw) ? '🔎' : null;
+  if (emoji && emoji !== r.emoji) { r.emoji = emoji; await sendWa(d.wa_phone, '', [], null, { react: { key: r.user.key, emoji } }); }
+}
+async function sendNow(d, s, ev, which, isEdit, tkey) {
+  const { text, n, list, menuTitle } = format(ev, which);
+  if (!n && /\(הודעה\)\s*$/.test(text) && text.split('\n').length <= 2) return; // הודעה ריקה (סטיקר / אנימציה) — לא שולחים
+  const raw = clean(ev.text);
+  if (/שלח לי כעת את הטקסט/.test(raw)) s.expectRide = Date.now();
+  // שרשור: הודעות של אותה נסיעה מצטטות את הנסיעה (כמו בדרייבוט המקורי בוואטסאפ)
+  const { r } = rideCtx(s, raw, which);
+  const opt = r ? (r.first ? { quoteId: r.first } : { quote: r.user }) : {};
+  // הודעה חיה (פרסום): טקסט נפרד שאפשר לערוך + הודעת כפתורים
+  if (!isEdit && tkey && RE_LIVE.test(raw)) {
+    const body = liveText(text, raw);
+    const textId = await sendWa(d.wa_phone, body, [], null, opt);
+    if (textId) {
+      s.byWa.set(textId, which);
+      const live = { textId, at: Date.now(), text: body, btnSig: (list || []).map(x => x.title).join('|') };
+      s.live.set(tkey, live); if (s.live.size > 100) s.live.delete(s.live.keys().next().value);
+      if (r && !r.first) r.first = textId;
+      if (n) await sendButtons(d, s, which, ev, list, menuTitle, textId);
+      if (r) await reactFor(d, s, raw);
+      return;
+    }
+  }
+  const waId = await sendWa(d.wa_phone, (isEdit && !r ? '✏️ *עדכון* · ' : '') + liveText(text, raw).replace(/^/, '') + (text.includes('\n━━━━━━━━━━\n*1*') ? '\n━━━━━━━━━━\n*1*' + text.split('\n━━━━━━━━━━\n*1*')[1] : ''), list, menuTitle, opt);
+  if (r) { if (!r.first && waId) r.first = waId; await reactFor(d, s, raw); }
   if (waId) { s.byWa.set(waId, which); if (s.byWa.size > 300) s.byWa.delete(s.byWa.keys().next().value); }
   if (n) s.lastMenu = { msgId: ev.msg.id, n, list };
   if (waId && n) { s.listByWa = s.listByWa || new Map(); s.listByWa.set(waId, list); if (s.listByWa.size > 300) s.listByWa.delete(s.listByWa.keys().next().value); }

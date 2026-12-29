@@ -285,6 +285,10 @@ setMirrorSender(async (phone, text, btns = [], menuTitle, opt = {}) => {
   // ציטוט: הודעה של הסדרן ({key, message}) או הודעה שלנו (quoteId)
   let quoted = opt.quote || null;
   if (!quoted && opt.quoteId && sent.has(opt.quoteId)) quoted = { key: { remoteJid: jid, fromMe: true, id: opt.quoteId }, message: sent.get(opt.quoteId) };
+  if (opt.edit) {
+    try { await sock.sendMessage(jid, { text, edit: { remoteJid: jid, fromMe: true, id: opt.edit } }); return opt.edit; }
+    catch (e) { console.log('edit fail', e.message); return null; }
+  }
   if (opt.react) { try { await sock.sendMessage(jid, { react: { text: opt.react.emoji, key: opt.react.key } }); } catch (e) { console.log('react fail', e.message); } return null; }
   try {
     const mode = uiMode();
