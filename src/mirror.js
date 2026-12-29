@@ -29,6 +29,10 @@ export function parseChoiceId(raw) {
   let id = String(raw || '');
   let which = 'drive';
   if (id.startsWith('R:')) { which = 'rider'; id = id.slice(2); }
+  const mq = id.match(/^q\|(\w+)$/);
+  if (mq) return { quick: mq[1] };
+  const mo = id.match(/^role\|(driver|dispatcher)$/);
+  if (mo) return { role: mo[1] };
   const ma = id.match(/^ask\|(drive|rider|both)$/);
   if (ma) return { ask: ma[1] };
   const mc = id.match(/^c\|([א-ת]{1,4})$/);
@@ -62,7 +66,7 @@ export async function inviteAll() {
   for (const d of list) {
     setSetting('mirror:' + d.id, '1');
     st(d.id).seq = null;
-    const id = await sendWa(d.wa_phone, `שלום ${d.name} 👋\n✅ *הדרייבוט והריידר שלך עכשיו גם בוואטסאפ*\nהודעות משניהם מגיעות לכאן, ומה שתכתוב עובר לשניהם. רק לאחד: *דרייבוט* / *ריידר*.\nלכיבוי הבוט כאן: *כבה*`);
+    const id = await sendWa(d.wa_phone, `שלום ${d.name} 👋\n✅ *הדרייבוט והריידר שלך עכשיו גם בוואטסאפ*\nהודעות משניהם מגיעות לכאן, ומה שתכתוב עובר לשניהם. רק לאחד: *רק דרייבוט* / *רק ריידר*.\nלכיבוי הבוט כאן: *כבה*`);
     if (id) n++;
     await new Promise(r => setTimeout(r, 4000 + Math.random() * 3000));
   }
@@ -243,26 +247,28 @@ export async function handlePrivate(d, text, quotedWaId, reply) {
 
   if (/^(כבה|כבה בוט|stop)$/i.test(t)) {
     setSetting('mirror:' + d.id, '0');
-    return reply('⏸️ הבוט בוואטסאפ כבוי. לחזרה כתוב *דרייבוט*');
+    return reply('⏸️ הבוט בוואטסאפ כבוי. לחזרה כתוב *התחל*');
   }
   if (!d.tg_session) return reply(connectText(d));
   // מעבר בין הבוטים: "ריידר" / "דרייבוט"
-  if (/^(ריידר|rider)$/i.test(t)) {
+  if (/^(ריידר|רק ריידר|rider)$/i.test(t)) {
     setSetting('mirror:' + d.id, '1');
     setSetting('rider_off:' + d.id, '0');
     setSetting('mirror_target:' + d.id, 'rider');
     riderFail.delete(d.id);
     try { await pollOne(d, 'rider'); } catch (e) { return reply('❌ לא הצלחתי להתחבר לריידר שלך בטלגרם: ' + (e.errorMessage || e.message)); }
-    return reply('🚕 *עכשיו רק לריידר*\nמה שתכתוב עובר רק לריידר.\nלשני הבוטים כתוב *שניהם*, רק לדרייבוט כתוב *דרייבוט*');
+    return reply('🚕 *עכשיו רק לריידר*\nמה שתכתוב עובר רק לריידר.\nלשני הבוטים כתוב *שניהם*, רק לדרייבוט כתוב *רק דרייבוט*');
   }
   if (/^(שניהם|שתיהם|שני הבוטים|הכל)$/.test(t)) {
     setSetting('mirror:' + d.id, '1');
     setSetting('rider_off:' + d.id, '0');
     setSetting('mirror_target:' + d.id, 'both');
     riderFail.delete(d.id);
-    return reply('🤖🚕 *עכשיו לשני הבוטים*\nמה שתכתוב (למשל *פ בב*) עובר גם לדרייבוט וגם לריידר.\nרק לאחד מהם: *דרייבוט* / *ריידר*');
+    return reply('🤖🚕 *עכשיו לשני הבוטים*\nמה שתכתוב (למשל *פ בב*) עובר גם לדרייבוט וגם לריידר.\nרק לאחד מהם: *רק דרייבוט* / *רק ריידר*');
   }
-  if (/^(דרייבוט)$/i.test(t) && mirrorOn(d.id) && targetOf(d.id) !== 'drive') {
+  // "דרייבוט" — תפריט מהיר בכפתורים (נהג / סדרן)
+  if (/^(דרייבוט)$/i.test(t) && mirrorOn(d.id)) return quickMenu(d, reply);
+  if (/^(רק דרייבוט)$/.test(t) && mirrorOn(d.id) && targetOf(d.id) !== 'drive') {
     setSetting('mirror_target:' + d.id, 'drive');
     return reply('🤖 *עכשיו רק לדרייבוט*\nמה שתכתוב עובר רק לדרייבוט.\nלשני הבוטים כתוב *שניהם*, רק לריידר כתוב *ריידר*');
   }
@@ -273,7 +279,8 @@ export async function handlePrivate(d, text, quotedWaId, reply) {
     try { await pollOne(d); } catch {}
     if (first || /^(דרייבוט|התחל|start)$/i.test(t)) {
       setSetting('mirror_target:' + d.id, 'both');
-      await reply('✅ *הבוטים שלך מחוברים לוואטסאפ*\nהודעות מהדרייבוט 🤖 ומהריידר 🚕 יגיעו לכאן.\nמה שתכתוב עובר לשניהם. רק לאחד: *דרייבוט* / *ריידר*, ולחזרה לשניהם: *שניהם*.\nלכיבוי הבוט כאן: *כבה*');
+      await reply('✅ *הבוטים שלך מחוברים לוואטסאפ*\nהודעות מהדרייבוט 🤖 ומהריידר 🚕 יגיעו לכאן.\nמה שתכתוב עובר לשניהם. רק לאחד: *רק דרייבוט* / *רק ריידר*, ולחזרה לשניהם: *שניהם*.\nלכיבוי הבוט כאן: *כבה*');
+      if (/^דרייבוט$/.test(t)) return quickMenu(d, reply);
       if (/^(דרייבוט|התחל|start)$/i.test(t)) return;
     }
   }
@@ -288,6 +295,8 @@ export async function handlePrivate(d, text, quotedWaId, reply) {
     const it = list[Number(num[1]) - 1];
     const ch = parseChoiceId(it.id);
     if (ch?.ask) return handleAsk(d, ch.ask, reply);
+    if (ch?.quick) return handleQuick(d, ch.quick, reply);
+    if (ch?.role) return handleRole(d, ch.role, reply);
     if (ch) return handleButton(d, ch.msgId, ch.idx, reply, ch.cmd || (ch.msgId == null ? it.cmd : null), ch.rich, ch.which);
   }
 
@@ -339,4 +348,55 @@ export async function handleAsk(d, ask, reply) {
   s.lastSearch = { to, at: Date.now() };
   await sendTo(d, p.text, to, reply);
   await reply(`✅ נשלח ${ask === 'both' ? 'לדרייבוט ולריידר' : 'ל' + NAME[to[0]]}\n⏹️ *עצור* — עוצר את ההפצה`);
+}
+
+// ---------- תפריט מהיר: "דרייבוט" ----------
+const QUICK = {
+  driver: [
+    { key: 'menu', title: '📋 תפריט', send: '/start' },
+    { key: 'close', title: '💳 סגירת חשבון', send: 'סגירת חשבון' },
+    { key: 'charge', title: '➕ הוספת חיוב', send: 'הוספת חיוב' },
+  ],
+  dispatcher: [
+    { key: 'ride', title: '📣 פרסום נסיעה', send: 'נ' },
+    { key: 'close', title: '💳 סגירת חשבון', send: 'סגירת חשבון' },
+    { key: 'menu', title: '📋 תפריט', send: '/start' },
+  ],
+};
+const roleOf = id => getSetting('role:' + id);
+
+async function sendMenu(d, text, opts, title) {
+  const s = st(d.id);
+  const mode = getSetting('mirror_ui') || 'buttons';
+  let msg = text;
+  if (mode !== 'buttons') msg += '\n━━━━━━━━━━\n' + opts.map((o, i) => `*${i + 1}* ${o.title}`).join('\n') + '\n\n↩️ השב במספר';
+  const waId = await sendWa(d.wa_phone, msg, opts, title);
+  s.lastMenu = { msgId: null, n: opts.length, list: opts };
+  if (waId) { s.listByWa = s.listByWa || new Map(); s.listByWa.set(waId, opts); }
+}
+
+async function quickMenu(d, reply) {
+  const role = roleOf(d.id);
+  if (!role) {
+    return sendMenu(d, '👋 *ברוך הבא לבוטיקס*\nכדי להציג לך את הכפתורים המתאימים — אתה נהג או סדרן?', [
+      { id: 'role|driver', title: '🚖 אני נהג', desc: '' },
+      { id: 'role|dispatcher', title: '🎧 אני סדרן', desc: '' },
+    ], 'מי אתה?');
+  }
+  const opts = QUICK[role].map(o => ({ id: 'q|' + o.key, title: o.title, desc: '' }));
+  return sendMenu(d, `🤖 *דרייבוט*\nמה תרצה לעשות?`, opts, 'פעולות מהירות');
+}
+
+export async function handleRole(d, role, reply) {
+  setSetting('role:' + d.id, role === 'driver' ? 'driver' : 'dispatcher');
+  st(d.id).lastActive = Date.now();
+  return quickMenu(d, reply);
+}
+
+export async function handleQuick(d, key, reply) {
+  st(d.id).lastActive = Date.now();
+  const role = roleOf(d.id) || 'dispatcher';
+  const it = QUICK[role].find(o => o.key === key) || QUICK.driver.concat(QUICK.dispatcher).find(o => o.key === key);
+  if (!it) return reply('❌ הכפתור לא מוכר — כתוב *דרייבוט* לתפריט');
+  return sendTo(d, it.send, ['drive'], reply);
 }
