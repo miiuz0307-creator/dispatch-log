@@ -233,6 +233,7 @@ async function forward(d, s, ev, which = 'drive') {
 }
 async function sendNow(d, s, ev, which, isEdit) {
   const { text, n, list, menuTitle } = format(ev, which);
+  if (!n && /\(הודעה\)\s*$/.test(text) && text.split('\n').length <= 2) return; // הודעה ריקה (סטיקר / אנימציה) — לא שולחים
   const waId = await sendWa(d.wa_phone, (isEdit ? '✏️ *עדכון* · ' : '') + text, list, menuTitle);
   if (waId) { s.byWa.set(waId, which); if (s.byWa.size > 300) s.byWa.delete(s.byWa.keys().next().value); }
   if (n) s.lastMenu = { msgId: ev.msg.id, n, list };
