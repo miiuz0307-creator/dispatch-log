@@ -241,7 +241,15 @@ async function sendNow(d, s, ev, which, isEdit) {
   const ids = [...raw.matchAll(/נסיעה\s*(?:מספר\s*)?(\d{6,})/g)].map(x => x[1]);
   const related = r && which === r.which && ((r.title && raw.includes(r.title)) || ids.some(x => r.ids.has(x)) || (!r.first && Date.now() - r.at < 90e3));
   const opt = related ? (r.first ? { quoteId: r.first } : { quote: r.user }) : {};
-  const waId = await sendWa(d.wa_phone, (isEdit && !related ? '✏️ *עדכון* · ' : '') + text, list, menuTitle, opt);
+  // הסבר קצר כשהדרייבוט כותב "הפרסום הסתיים" — שלא ייראה כאילו לא פורסם
+  let note = '';
+  if (/הפרסום הסתיים/.test(raw)) {
+    const g = (raw.match(/(\d[\d,]*)\s*קבוצות וירטואליות/) || [])[1], pub = (raw.match(/(\d[\d,]*)\s*קבוצות ציבוריות/) || [])[1];
+    const free = (raw.match(/מתוכם\s*(\d[\d,]*)\s*פנויים/) || [])[1], asked = (raw.match(/(\d+)\s*נהגים ביקשו/) || [])[1];
+    note = `\n\nℹ️ *הנסיעה פורסמה*${g ? ` ל-${g} קבוצות וירטואליות` : ''}${pub ? ` ו-${pub} ציבוריות` : ''}${free ? ` (${free} נהגים פנויים)` : ''}.` +
+      (asked === '0' ? '\nסבב הפרסום הסתיים ועוד אף נהג לא ביקש — הנסיעה שמורה ברשימת הפתוחות. *אין צורך לפרסם שוב.*' : '');
+  }
+  const waId = await sendWa(d.wa_phone, (isEdit && !related ? '✏️ *עדכון* · ' : '') + text + note, list, menuTitle, opt);
   if (related) {
     if (!r.first && waId) r.first = waId;
     ids.forEach(x => r.ids.add(x));
