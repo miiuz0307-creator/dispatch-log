@@ -44,7 +44,8 @@ async function phoneOf(sock, key) {
 export async function startWa2() {
   if (starting) return;
   // לא מתחילים עד שמבקשים לחבר מספר (אין חיבור שמור)
-  if (!fs.existsSync(path.join(AUTH_DIR, 'creds.json')) && !pairingPhone && !wantQr) { wa2.status = 'disconnected'; return; }
+  if (!fs.existsSync(path.join(AUTH_DIR, 'creds.json')) && !pairingPhone && !wantQr) { wa2.status = 'disconnected'; console.log('WA2 not started: no saved login (needs pairing)'); return; }
+  console.log('WA2 starting');
   starting = true;
   try {
     fs.mkdirSync(AUTH_DIR, { recursive: true });
@@ -96,6 +97,7 @@ export async function startWa2() {
       if (u.connection === 'close') {
         const code = u.lastDisconnect?.error?.output?.statusCode;
         wa2.status = 'disconnected';
+        console.log('WA2 closed', code, u.lastDisconnect?.error?.message);
         if (sock !== wa2.sock) return;
         if (code === DisconnectReason.loggedOut) { fs.rmSync(AUTH_DIR, { recursive: true, force: true }); wa2.me = null; return; }
         setTimeout(() => restart(), 3000);
@@ -289,7 +291,7 @@ async function sendRaw(phone, text, btns, alwaysText) {
   } catch { return null; }
 }
 
-setMirrorSender((...args) => Promise.race([sendImpl(...args), new Promise(r => setTimeout(() => { console.log('wa send timeout'); r(null); }, 25000))]));
+setMirrorSender((...args) => { let t; return Promise.race([sendImpl(...args).finally(() => clearTimeout(t)), new Promise(r => { t = setTimeout(() => { console.log('wa send timeout'); r(null); }, 25000); })]); });
 async function sendImpl(phone, text, btns = [], menuTitle, opt = {}) {
   if (!wa2.sock || wa2.status !== 'open') return null;
   const sock = wa2.sock;
