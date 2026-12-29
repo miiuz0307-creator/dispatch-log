@@ -280,33 +280,58 @@ async function sendButtons(d, s, which, ev, list, menuTitle, quoteId) {
 function tmap(s) { if (!s.tg2wa) { s.tg2wa = new Map(); s.anchor = new Map(); } return { wa: s.tg2wa, anchor: s.anchor }; }
 const trim = m => { if (m.size > 600) m.delete(m.keys().next().value); };
 const rideTitleOf = raw => raw.replace(/^[^\p{L}\d]+/u, '').split('\n')[0].replace(/[+\d-]{7,}/g, '').trim().split(/\s+/).slice(0, 3).join(' ');
+// מיפוי שנשמר גם אחרי הפעלה מחדש: הודעת טלגרם / מספר נסיעה -> הודעת וואטסאפ (כדי לצטט גם נסיעות ישנות)
+function pmap(d, s) {
+  if (!s.pm) { try { s.pm = JSON.parse(getSetting('rmap:' + d.id) || 'null'); } catch {} s.pm = s.pm || { tg: {}, ride: {} }; }
+  return s.pm;
+}
+function pmSave(d, s) {
+  const pm = s.pm; if (!pm) return;
+  for (const key of ['tg', 'ride']) { const ks = Object.keys(pm[key]); if (ks.length > 120) for (const x of ks.slice(0, ks.length - 120)) delete pm[key][x]; }
+  clearTimeout(s.pmTimer); s.pmTimer = setTimeout(() => setSetting('rmap:' + d.id, JSON.stringify(pm)), 2000);
+}
 async function rideCtx(d, s, ev, raw, which) {
   const { wa, anchor } = tmap(s);
+  const pm = pmap(d, s);
   const k = id => which + ':' + id;
   const ids = [...raw.matchAll(/נסיעה\s*(?:מספר\s*)?(\d{6,})/g)].map(x => x[1]);
   const rides = (s.rides || []).filter(x => x.which === which && Date.now() - x.at < 6 * 3600e3);
   const byText = t => rides.slice().reverse().find(x => (x.title && t.includes(x.title)) || ids.some(i => x.ids.has(i)));
   const rt = ev.msg.replyTo?.replyToMsgId;
-  let a = null, quoteId = null, prefix = '';
+  let a = null, q = null, prefix = '';
   if (rt) {
     a = anchor.get(k(rt)) || null;
-    quoteId = wa.get(k(rt)) || null;
-    if (!a && !quoteId) {
-      // תשובה להודעה ישנה שלא עברה לוואטסאפ — מוצאים את הנסיעה לפי הטקסט שלה
-      try {
-        const c = await mirrorConv(d, which);
-        const [orig] = await c.client.getMessages(c.bot, { ids: [rt] });
-        const ot = clean(msgText(orig));
-        a = byText(ot) || null;
-        const title = rideTitleOf(ot.replace(/^נ\s+/, ''));
-        if (title && !(a && a.first)) prefix = `🔗 *לנסיעה:* ${title}\n`;
-      } catch {}
-    }
+    q = wa.get(k(rt)) ? { id: wa.get(k(rt)) } : pm.tg[k(rt)] || null;
   }
-  if (!a && !quoteId) a = byText(raw) || null;
+  if (!a && !q) a = byText(raw) || null;
+  if (!a && !q) { const hit = ids.map(i => pm.ride[which + ':' + i]).find(Boolean); if (hit) q = hit; }
+  if (!a && !q && (rt || ids.length)) {
+    // נסיעה שלא עברה בוואטסאפ (או לפני הפעלה מחדש) — מוצאים את שם הנסיעה בטלגרם ומציינים אותו
+    try {
+      const c = await mirrorConv(d, which);
+      let ot = '';
+      if (rt) { const [orig] = await c.client.getMessages(c.bot, { ids: [rt] }); ot = clean(msgText(orig)); }
+      if (!ot && ids.length) {
+        const msgs = await c.client.getMessages(c.bot, { limit: 60 });
+        const m = msgs.find(x => x.id !== ev.msg.id && ids.some(i => msgText(x).includes(i)) && /מוצא|₪|ש\b|\d+ש/.test(msgText(x)));
+        ot = m ? clean(msgText(m)) : '';
+      }
+      const title = ot && rideTitleOf(ot.replace(/^נ\s+/, '').replace(/^👇.*\n/, ''));
+      if (title) prefix = `🔗 *לנסיעה:* ${title}\n`;
+    } catch {}
+  }
   if (a) ids.forEach(i => a.ids.add(i));
-  const opt = quoteId ? { quoteId } : a ? (a.first ? { quoteId: a.first } : { quote: a.user }) : {};
-  return { a, opt, prefix, remember: waId => { if (!waId) return; wa.set(k(ev.msg.id), waId); trim(wa); if (a) { anchor.set(k(ev.msg.id), a); trim(anchor); if (!a.first) a.first = waId; } } };
+  const opt = q ? { quoteId: q.id, quoteText: q.txt } : a ? (a.first ? { quoteId: a.first, quoteText: a.firstTxt } : { quote: a.user }) : {};
+  return { a, opt, prefix, remember: (waId, txt) => {
+    if (!waId) return;
+    const short = String(txt || '').slice(0, 300);
+    wa.set(k(ev.msg.id), waId); trim(wa);
+    pm.tg[k(ev.msg.id)] = { id: waId, txt: short };
+    const root = q || (a && a.first ? { id: a.first, txt: a.firstTxt } : { id: waId, txt: short });
+    for (const i of ids) if (!pm.ride[which + ':' + i]) pm.ride[which + ':' + i] = root;
+    if (a) { anchor.set(k(ev.msg.id), a); trim(anchor); if (!a.first) { a.first = waId; a.firstTxt = short; } for (const i of a.ids) if (!pm.ride[which + ':' + i]) pm.ride[which + ':' + i] = { id: a.first, txt: a.firstTxt }; }
+    pmSave(d, s);
+  } };
 }
 async function reactFor(d, a, raw) {
   if (!a?.user?.key) return;
@@ -328,7 +353,7 @@ async function sendNow(d, s, ev, which, isEdit, tkey) {
     const textId = await sendWa(d.wa_phone, body, [], null, opt);
     if (textId) {
       s.byWa.set(textId, which);
-      ctx.remember(textId);
+      ctx.remember(textId, body);
       const live = { textId, at: Date.now(), text: body, prefix: ctx.prefix, anchor: r, btnSig: (list || []).map(x => x.title).join('|') };
       s.live.set(tkey, live); if (s.live.size > 100) s.live.delete(s.live.keys().next().value);
       // כפתור פעולות אחד לכל נסיעה — בלחיצה מוצגות הפעולות העדכניות של הנסיעה
@@ -343,7 +368,7 @@ async function sendNow(d, s, ev, which, isEdit, tkey) {
     }
   }
   const waId = await sendWa(d.wa_phone, (isEdit && !r && !opt.quoteId ? '✏️ *עדכון* · ' : '') + ctx.prefix + liveText(text, raw).replace(/^/, '') + (text.includes('\n━━━━━━━━━━\n*1*') ? '\n━━━━━━━━━━\n*1*' + text.split('\n━━━━━━━━━━\n*1*')[1] : ''), list, menuTitle, opt);
-  ctx.remember(waId);
+  ctx.remember(waId, text);
   await reactFor(d, r, raw);
   if (waId) { s.byWa.set(waId, which); if (s.byWa.size > 300) s.byWa.delete(s.byWa.keys().next().value); }
   if (n) s.lastMenu = { msgId: ev.msg.id, n, list };

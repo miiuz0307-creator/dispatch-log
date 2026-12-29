@@ -285,7 +285,7 @@ setMirrorSender(async (phone, text, btns = [], menuTitle, opt = {}) => {
   console.log('wa out', phone, opt.edit ? 'EDIT' : opt.react ? 'REACT ' + opt.react.emoji : 'NEW', btns.length, JSON.stringify(String(text).replace(/\s+/g, ' ').slice(0, 60)));
   // ציטוט: הודעה של הסדרן ({key, message}) או הודעה שלנו (quoteId)
   let quoted = opt.quote || null;
-  if (!quoted && opt.quoteId && sent.has(opt.quoteId)) quoted = { key: { remoteJid: jid, fromMe: true, id: opt.quoteId }, message: sent.get(opt.quoteId) };
+  if (!quoted && opt.quoteId) quoted = { key: { remoteJid: jid, fromMe: true, id: opt.quoteId }, message: sent.get(opt.quoteId) || { conversation: opt.quoteText || '…' } };
   if (opt.edit) {
     try { await sock.sendMessage(jid, { text, edit: { remoteJid: jid, fromMe: true, id: opt.edit } }); return opt.edit; }
     catch (e) { console.log('edit fail', e.message); return null; }
