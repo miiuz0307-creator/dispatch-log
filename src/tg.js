@@ -262,8 +262,14 @@ export async function logout(id) {
 function makeConv(client, bot) {
   const c = { client, bot, events: [], seq: 0, seen: new Set() };
   // עדכונים בזמן אמת לא תמיד מגיעים — לכן קוראים את הצ'אט ישירות (polling)
+  c.watch = new Map(); // הודעות ישנות שלחצו עליהן כפתור — בודקים אם הבוט עורך אותן
   c.poll = async () => {
     const msgs = await client.getMessages(bot, { limit: 8 });
+    const now = Date.now();
+    for (const [id, until] of c.watch) if (until < now) c.watch.delete(id);
+    const extra = [...c.watch.keys()].filter(id => !msgs.some(m => m.id === id));
+    if (extra.length) { try { const more = await client.getMessages(bot, { ids: extra }); msgs.push(...more.filter(Boolean)); } catch {} }
+    msgs.sort((a, b) => b.id - a.id);
     for (const m of msgs.reverse()) {
       if (m.out) continue;
       const key = `${m.id}:${m.editDate || m.date}:${msgText(m).length}:${(m.replyMarkup?.rows || []).length}`;
@@ -489,6 +495,7 @@ async function webViewUrl(c, btn, msg) {
 // לחיצה על כפתור מספר idx בהודעה msgId של הבוט
 export async function mirrorClick(d, msgId, idx, which) {
   const c = await convOf(d, which);
+  c.watch?.set(Number(msgId), Date.now() + 120e3);
   const [msg] = await c.client.getMessages(c.bot, { ids: [msgId] });
   if (!msg) throw new Error('ההודעה כבר לא קיימת בדרייבוט');
   const btn = buttonsOf(msg)[idx];
@@ -589,6 +596,7 @@ export function richParts(msg) {
 
 export async function mirrorClickRich(d, msgId, idx, which) {
   const c = await convOf(d, which);
+  c.watch?.set(Number(msgId), Date.now() + 120e3);
   const [msg] = await c.client.getMessages(c.bot, { ids: [msgId] });
   const parts = richParts(msg);
   const it = parts?.items?.[idx];
