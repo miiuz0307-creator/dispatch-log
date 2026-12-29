@@ -458,10 +458,10 @@ export async function runAction(d, which, it, reply) {
       for (const ev of c.events.filter(e => e.seq > cur).reverse()) {
         const m = ev.msg;
         const bi = buttonsOfMsg(m).findIndex(b => clean(b.text).includes(it.click));
-        if (bi >= 0) { s.probing = false; const r = await mirrorClick(d, m.id, bi, which); if (r?.alert) await reply('💬 ' + r.alert); if (r?.url) await reply('🔗 ' + (r.url.length > 120 ? shorten(r.url) : r.url)); return; }
+        if (bi >= 0) { s.probing = false; const r = await mirrorClick(d, m.id, bi, which); if (r?.alert) await reply('💬 ' + r.alert); if (r?.url) await reply(r.web ? '💳 לחץ כדי לפתוח:\n' + shorten(r.url) : '🔗 ' + (r.url.length > 120 ? shorten(r.url) : r.url)); return; }
         let rp = null; try { rp = richParts(m); } catch {}
         const ri = rp ? rp.items.findIndex(x => clean(x.text).includes(it.click)) : -1;
-        if (ri >= 0) { s.probing = false; const r = await mirrorClickRich(d, m.id, ri, which); if (r?.alert) await reply('💬 ' + r.alert); if (r?.url) await reply('🔗 ' + (r.url.length > 120 ? shorten(r.url) : r.url)); return; }
+        if (ri >= 0) { s.probing = false; const r = await mirrorClickRich(d, m.id, ri, which); if (r?.alert) await reply('💬 ' + r.alert); if (r?.url) await reply(r.web ? '💳 לחץ כדי לפתוח:\n' + shorten(r.url) : '🔗 ' + (r.url.length > 120 ? shorten(r.url) : r.url)); return; }
       }
     }
     s.probing = false;
