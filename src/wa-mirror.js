@@ -69,6 +69,14 @@ export async function startWa2() {
         wa2.status = 'open'; wa2.qr = null; wa2.pairingCode = null; pairingPhone = null; wantQr = false;
         wa2.me = sock.user?.id?.split(':')[0];
         console.log('WA2 (mirror) connected', wa2.me);
+        // הודעות חד-פעמיות (נשלחות פעם אחת בלבד)
+        for (const [key, to, text] of [
+          ['notice:fix_0548426432', '972548426432', '🔧 *עדכון מערכת — צוות טכני בוטיקס*\nהייתה תקלה זמנית שבגללה לא קיבלת מענה — היא תוקנה ✅\nאתה מוזמן לנסות שוב 🙏'],
+        ]) {
+          if (getSetting(key) === '1') continue;
+          setSetting(key, '1');
+          setTimeout(() => sock.sendMessage(to + '@s.whatsapp.net', { text }).then(() => console.log('notice sent', to)).catch(e => console.log('notice err', to, e.message)), 10000);
+        }
         // הודעה חד-פעמית למנהל שהעדכון מוכן
         if (getSetting('notice:ask_v1') !== '1') {
           setSetting('notice:ask_v1', '1');
