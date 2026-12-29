@@ -151,7 +151,8 @@ export async function handleButton(d, msgId, idx, reply, cmd, rich, which = 'dri
   try {
     const r = rich ? await mirrorClickRich(d, msgId, idx, which) : await mirrorClick(d, msgId, idx, which);
     if (r?.alert) await reply('💬 ' + r.alert);
-    if (r?.url) await reply('🔗 ' + r.url);
+    if (r?.url) await reply((r.web ? '💳 לחץ על הקישור כדי לפתוח (תשלום / אפליקציה של הבוט):\n' : '🔗 ') + r.url);
+    if (!r?.alert && !r?.url) console.log('mirror click result empty', which);
   } catch (e) { await reply('❌ ' + e.message); }
 }
 

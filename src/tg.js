@@ -461,6 +461,21 @@ export async function mirrorSend(d, text, which) {
   await c.client.sendMessage(c.bot, { message: String(text) });
 }
 
+// כפתור שפותח אפליקציה בתוך טלגרם (תשלום וכו') — מבקשים מטלגרם קישור חתום שנפתח גם בדפדפן רגיל
+async function webViewUrl(c, btn, msg) {
+  const cn = btn?.className || btn?.type?.className || '';
+  const url = btn?.url || btn?.type?.url;
+  if (!/WebView|WebApp/i.test(cn) || !url) return null;
+  try {
+    if (/Simple/i.test(cn)) {
+      const r = await c.client.invoke(new Api.messages.RequestSimpleWebView({ bot: c.bot, url, platform: 'android', fromSwitchWebview: false }));
+      return r?.url || url;
+    }
+    const r = await c.client.invoke(new Api.messages.RequestWebView({ peer: c.bot, bot: c.bot, url, platform: 'android', fromBotMenu: false, ...(msg ? { replyTo: new Api.InputReplyToMessage({ replyToMsgId: msg.id }) } : {}) }));
+    return r?.url || url;
+  } catch (e) { console.log('webview', cn, e.errorMessage || e.message); return url; }
+}
+
 // לחיצה על כפתור מספר idx בהודעה msgId של הבוט
 export async function mirrorClick(d, msgId, idx, which) {
   const c = await convOf(d, which);
@@ -468,6 +483,10 @@ export async function mirrorClick(d, msgId, idx, which) {
   if (!msg) throw new Error('ההודעה כבר לא קיימת בדרייבוט');
   const btn = buttonsOf(msg)[idx];
   if (!btn) throw new Error('אין כפתור כזה');
+  console.log('mirror click', which || 'drive', btn.className, JSON.stringify(btn.text).slice(0, 40));
+  const wv = await webViewUrl(c, btn, msg);
+  if (wv) return { url: wv, web: true };
+  if (/Buy/.test(btn.className || '')) return { alert: 'זה כפתור תשלום של טלגרם — אפשר לשלם רק מתוך אפליקציית טלגרם' };
   const data = btn.data || btn.type?.data;
   const url = btn.url || btn.type?.url;
   if (data) {
@@ -542,6 +561,9 @@ export async function mirrorClickRich(d, msgId, idx, which) {
   const parts = richParts(msg);
   const it = parts?.items?.[idx];
   if (!it) throw new Error('הכפתור כבר לא קיים בדרייבוט');
+  console.log('mirror click rich', which || 'drive', it.type?.className, JSON.stringify(it.text).slice(0, 40));
+  const wv = await webViewUrl(c, it.type, msg);
+  if (wv) return { url: wv, web: true };
   const data = it.type?.data;
   const url = it.type?.url;
   if (data) {
