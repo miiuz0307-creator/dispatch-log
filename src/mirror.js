@@ -258,7 +258,7 @@ export async function handlePrivate(d, text, quotedWaId, reply) {
     setSetting('mirror_target:' + d.id, 'rider');
     riderFail.delete(d.id);
     try { await pollOne(d, 'rider'); } catch (e) { return reply('❌ לא הצלחתי להתחבר לריידר שלך בטלגרם: ' + (e.errorMessage || e.message)); }
-    return reply('🚕 *עכשיו רק לריידר*\nמה שתכתוב עובר רק לריידר.\nלשני הבוטים כתוב *שניהם*, רק לדרייבוט כתוב *דרייבוט*');
+    return quickMenu(d, reply, 'rider');
   }
   if (/^(שניהם|שתיהם|שני הבוטים|הכל)$/.test(t)) {
     setSetting('mirror:' + d.id, '1');
@@ -372,17 +372,31 @@ export async function handleAsk(d, ask, reply) {
 
 // ---------- תפריט מהיר: "דרייבוט" ----------
 const QUICK = {
-  driver: [
-    { key: 'menu', title: '📋 תפריט', send: 'תפריט' },
-    { key: 'close', title: '💳 סגירת חשבון', send: 'סגירת חשבון' },
-    { key: 'charge', title: '➕ הוספת חיוב', send: 'הוספת חיוב' },
-  ],
-  dispatcher: [
-    { key: 'ride', title: '📣 פרסום נסיעה', send: 'נ' },
-    { key: 'close', title: '💳 סגירת חשבון', send: 'סגירת חשבון' },
-    { key: 'menu', title: '📋 תפריט', send: 'תפריט' },
-  ],
+  drive: {
+    driver: [
+      { key: 'menu', title: '📋 תפריט', send: 'תפריט' },
+      { key: 'close', title: '💳 סגירת חשבון', send: 'סגירת חשבון' },
+      { key: 'charge', title: '🍓 הוספת חיוב', via: 'תפריט', click: 'הוספת חיוב' },
+    ],
+    dispatcher: [
+      { key: 'ride', title: '📣 פרסום נסיעה', send: 'נ' },
+      { key: 'close', title: '💳 סגירת חשבון', send: 'סגירת חשבון' },
+      { key: 'menu', title: '📋 תפריט', send: 'תפריט' },
+    ],
+  },
+  rider: {
+    driver: [
+      { key: 'rmenu', title: '📋 תפריט', send: 'תפריט' },
+      { key: 'rbill', title: '🍓 חיובים וזיכויים', via: 'תפריט', click: 'חיובים וזיכויים' },
+    ],
+    dispatcher: [
+      { key: 'rride', title: '🚖 ננ • נסיעה חדשה', send: 'ננ' },
+      { key: 'rmenu', title: '📋 תפריט', send: 'תפריט' },
+      { key: 'rbill', title: '🍓 חיובים וזיכויים', via: 'תפריט', click: 'חיובים וזיכויים' },
+    ],
+  },
 };
+const findQuick = key => { for (const w of ['drive', 'rider']) for (const r of ['driver', 'dispatcher']) { const it = QUICK[w][r].find(o => o.key === key); if (it) return { it, which: w }; } return null; };
 const roleOf = id => getSetting('role:' + id);
 
 async function sendMenu(d, text, opts, title) {
@@ -397,30 +411,63 @@ async function sendMenu(d, text, opts, title) {
   if (waId) { s.listByWa = s.listByWa || new Map(); s.listByWa.set(waId, opts); }
 }
 
-async function quickMenu(d, reply) {
+async function quickMenu(d, reply, which = 'drive') {
   const role = roleOf(d.id);
   if (!role) {
+    st(d.id).roleFor = which;
     return sendMenu(d, '👋 *ברוך הבא לבוטיקס*\nכדי להציג לך את הכפתורים המתאימים — אתה נהג או סדרן?', [
       { id: 'role|driver', title: '🚖 אני נהג', desc: '' },
       { id: 'role|dispatcher', title: '🎧 אני סדרן', desc: '' },
     ], 'מי אתה?');
   }
-  const opts = QUICK[role].map(o => ({ id: 'q|' + o.key, title: o.title, desc: '' }));
-  return sendMenu(d, `🤖 *דרייבוט*\nמה תרצה לעשות?\n\n_מעכשיו מה שתכתוב הולך רק לדרייבוט. לריידר כתוב *ריידר*, לשניהם *שניהם*_`, opts, 'פעולות מהירות');
+  const opts = QUICK[which][role].map(o => ({ id: 'q|' + o.key, title: o.title, desc: '' }));
+  const head = which === 'rider'
+    ? `🚕 *ריידר*\nמה תרצה לעשות?\n\n_מעכשיו מה שתכתוב הולך רק לריידר. לדרייבוט כתוב *דרייבוט*, לשניהם *שניהם*_`
+    : `🤖 *דרייבוט*\nמה תרצה לעשות?\n\n_מעכשיו מה שתכתוב הולך רק לדרייבוט. לריידר כתוב *ריידר*, לשניהם *שניהם*_`;
+  return sendMenu(d, head, opts, 'פעולות מהירות');
 }
 
 export async function handleRole(d, role, reply) {
   setSetting('role:' + d.id, role === 'driver' ? 'driver' : 'dispatcher');
   st(d.id).lastActive = Date.now();
-  return quickMenu(d, reply);
+  return quickMenu(d, reply, st(d.id).roleFor || 'drive');
 }
 
 export async function handleQuick(d, key, reply) {
   st(d.id).lastActive = Date.now();
-  const role = roleOf(d.id) || 'dispatcher';
-  const it = QUICK[role].find(o => o.key === key) || QUICK.driver.concat(QUICK.dispatcher).find(o => o.key === key);
-  if (!it) return reply('❌ הכפתור לא מוכר — כתוב *דרייבוט* לתפריט');
-  return sendTo(d, it.send, ['drive'], reply);
+  const f = findQuick(key);
+  if (!f) return reply('❌ הכפתור לא מוכר — כתוב *דרייבוט* או *ריידר* לתפריט');
+  return runAction(d, f.which, f.it, reply);
+}
+
+// פעולה: שליחת טקסט, או פתיחת התפריט של הבוט ולחיצה על הכפתור המתאים (בלי להציף את הוואטסאפ בתפריט)
+export async function runAction(d, which, it, reply) {
+  if (!it.via) return sendTo(d, it.send, [which], reply);
+  if (which === 'drive' && busyDispatchers.has(d.id)) return reply('⏳ רגע — המערכת מתעדת עכשיו נסיעה שלך מהקבוצה. נסה שוב בעוד חצי דקה');
+  const s = st(d.id);
+  s.probing = true;
+  try {
+    const c = await mirrorConv(d, which);
+    try { await c.poll(); } catch {}
+    const cur = c.seq;
+    await mirrorSend(d, it.via, which);
+    const end = Date.now() + 15000;
+    while (Date.now() < end) {
+      await new Promise(r => setTimeout(r, 1200));
+      try { await c.poll(); } catch {}
+      for (const ev of c.events.filter(e => e.seq > cur).reverse()) {
+        const m = ev.msg;
+        const bi = buttonsOfMsg(m).findIndex(b => clean(b.text).includes(it.click));
+        if (bi >= 0) { s.probing = false; const r = await mirrorClick(d, m.id, bi, which); if (r?.alert) await reply('💬 ' + r.alert); if (r?.url) await reply('🔗 ' + (r.url.length > 120 ? shorten(r.url) : r.url)); return; }
+        let rp = null; try { rp = richParts(m); } catch {}
+        const ri = rp ? rp.items.findIndex(x => clean(x.text).includes(it.click)) : -1;
+        if (ri >= 0) { s.probing = false; const r = await mirrorClickRich(d, m.id, ri, which); if (r?.alert) await reply('💬 ' + r.alert); if (r?.url) await reply('🔗 ' + (r.url.length > 120 ? shorten(r.url) : r.url)); return; }
+      }
+    }
+    s.probing = false;
+    await reply(`❌ לא מצאתי את "${it.click}" בתפריט של ה${NAME[which]} — כתוב *תפריט*`);
+  } catch (e) { await reply('❌ ' + (e.errorMessage || e.message)); }
+  finally { s.probing = false; }
 }
 
 // ---------- בדיקה אוטומטית של פקודות (לוג בלבד, לא מעביר לוואטסאפ) ----------
@@ -463,4 +510,53 @@ export async function probe(d, steps) {
       await new Promise(r => setTimeout(r, 2500));
     }
   } finally { s.probing = false; s.seq = null; }
+}
+
+// בדיקה של כל כפתורי התפריט המהיר — עם לוג של מה שהבוט החזיר
+export async function probeQuick(d, keys) {
+  const s = st(d.id);
+  for (const key of keys) {
+    const f = findQuick(key);
+    const c = await mirrorConv(d, f.which);
+    try { await c.poll(); } catch {}
+    const cur = c.seq;
+    const replies = [];
+    s.probing = true; // שלא יישלח לוואטסאפ
+    const origProbe = runAction;
+    try {
+      if (f.it.via) {
+        await runActionQuiet(d, f.which, f.it, async t => replies.push(t));
+      } else await mirrorSend(d, f.it.send, f.which);
+    } catch (e) { replies.push('ERR ' + e.message); }
+    s.probing = true;
+    await new Promise(r => setTimeout(r, 9000));
+    try { await c.poll(); } catch {}
+    const evs = c.events.filter(e => e.seq > cur);
+    console.log('PROBEQ', key, f.which, 'replies', JSON.stringify(replies), 'msgs', evs.length);
+    for (const ev of evs) console.log('PROBEQ', key, '<-', describeMsg(ev.msg));
+    s.probing = false;
+    await new Promise(r => setTimeout(r, 2000));
+  }
+  s.seq = null;
+}
+async function runActionQuiet(d, which, it, reply) {
+  const s = st(d.id);
+  const c = await mirrorConv(d, which);
+  try { await c.poll(); } catch {}
+  const cur = c.seq;
+  await mirrorSend(d, it.via, which);
+  const end = Date.now() + 15000;
+  while (Date.now() < end) {
+    await new Promise(r => setTimeout(r, 1200));
+    try { await c.poll(); } catch {}
+    for (const ev of c.events.filter(e => e.seq > cur).reverse()) {
+      const m = ev.msg;
+      const bi = buttonsOfMsg(m).findIndex(b => clean(b.text).includes(it.click));
+      if (bi >= 0) { const r = await mirrorClick(d, m.id, bi, which); await reply('clicked btn ' + JSON.stringify(r)); return; }
+      let rp = null; try { rp = richParts(m); } catch {}
+      const ri = rp ? rp.items.findIndex(x => clean(x.text).includes(it.click)) : -1;
+      if (ri >= 0) { const r = await mirrorClickRich(d, m.id, ri, which); await reply('clicked rich ' + JSON.stringify(r)); return; }
+    }
+  }
+  await reply('NOT FOUND');
 }

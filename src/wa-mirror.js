@@ -302,16 +302,13 @@ setMirrorSender(async (phone, text, btns = [], menuTitle) => {
   } catch (e) { console.log('mirror send fail', e.message); return null; }
 });
 startMirror();
-// בדיקה חד-פעמית של פקודות הכפתורים על החשבון של המנהל (מיכאל)
+// בדיקה חד-פעמית של כפתורי התפריט המהיר על החשבון של המנהל (מיכאל)
 setTimeout(async () => {
-  if (getSetting('probe:v1') === '1') return;
-  setSetting('probe:v1', '1');
+  if (getSetting('probe:q1') === '1') return;
+  setSetting('probe:q1', '1');
   const d = Dispatchers.byWa('972532306885') || Dispatchers.all().find(x => x.id === 46);
-  if (!d?.tg_session) return console.log('PROBE no dispatcher');
-  const { probe } = await import('./mirror.js');
-  await probe(d, [
-    ['rider', 'תפריט'], ['rider', 'חיובים וזיכויים'], ['rider', 'ננ'], ['rider', 'click:ביטול'],
-    ['drive', 'תפריט'], ['drive', 'סגירת חשבון'], ['drive', 'הוספת חיוב'],
-  ]).catch(e => console.log('PROBE err', e.message));
-  console.log('PROBE done');
+  if (!d?.tg_session) return console.log('PROBEQ no dispatcher');
+  const { probeQuick } = await import('./mirror.js');
+  await probeQuick(d, ['menu', 'close', 'charge', 'rmenu', 'rbill', 'rride']).catch(e => console.log('PROBEQ err', e.message));
+  console.log('PROBEQ done');
 }, 45000);
