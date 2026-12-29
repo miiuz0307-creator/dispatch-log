@@ -243,7 +243,8 @@ export function startMirror() {
 export async function handlePrivate(d, text, quotedWaId, reply) {
   const s = st(d.id);
   s.lastActive = Date.now();
-  const t = text.trim();
+  const t = text.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim();
+  const tw = t.replace(/[.!?,🤖\s]+$/u, '').replace(/^[🤖\s]+/u, '');
 
   if (/^(כבה|כבה בוט|stop)$/i.test(t)) {
     setSetting('mirror:' + d.id, '0');
@@ -267,7 +268,7 @@ export async function handlePrivate(d, text, quotedWaId, reply) {
     return reply('🤖🚕 *עכשיו לשני הבוטים*\nמה שתכתוב (למשל *פ בב*) עובר גם לדרייבוט וגם לריידר.\nרק לאחד מהם: *רק דרייבוט* / *רק ריידר*');
   }
   // "דרייבוט" — תפריט מהיר בכפתורים (נהג / סדרן)
-  if (/^(דרייבוט)$/i.test(t) && mirrorOn(d.id)) return quickMenu(d, reply);
+  if (/^(דרייבוט|דרייבט|דריבוט|drivebot)$/i.test(tw) && mirrorOn(d.id)) return quickMenu(d, reply);
   if (/^(רק דרייבוט)$/.test(t) && mirrorOn(d.id) && targetOf(d.id) !== 'drive') {
     setSetting('mirror_target:' + d.id, 'drive');
     return reply('🤖 *עכשיו רק לדרייבוט*\nמה שתכתוב עובר רק לדרייבוט.\nלשני הבוטים כתוב *שניהם*, רק לריידר כתוב *ריידר*');
@@ -370,7 +371,9 @@ async function sendMenu(d, text, opts, title) {
   const mode = getSetting('mirror_ui') || 'buttons';
   let msg = text;
   if (mode !== 'buttons') msg += '\n━━━━━━━━━━\n' + opts.map((o, i) => `*${i + 1}* ${o.title}`).join('\n') + '\n\n↩️ השב במספר';
-  const waId = await sendWa(d.wa_phone, msg, opts, title);
+  let waId = await sendWa(d.wa_phone, msg, opts, title);
+  console.log('quick menu', d.id, title, waId ? 'sent' : 'FAILED');
+  if (!waId) waId = await sendWa(d.wa_phone, text + '\n━━━━━━━━━━\n' + opts.map((o, i) => `*${i + 1}* ${o.title}`).join('\n') + '\n\n↩️ השב במספר');
   s.lastMenu = { msgId: null, n: opts.length, list: opts };
   if (waId) { s.listByWa = s.listByWa || new Map(); s.listByWa.set(waId, opts); }
 }
