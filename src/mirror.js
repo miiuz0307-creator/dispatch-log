@@ -29,6 +29,8 @@ export function parseChoiceId(raw) {
   let id = String(raw || '');
   let which = 'drive';
   if (id.startsWith('R:')) { which = 'rider'; id = id.slice(2); }
+  const ma = id.match(/^ask\|(drive|rider|both)$/);
+  if (ma) return { ask: ma[1] };
   const mc = id.match(/^c\|([א-ת]{1,4})$/);
   if (mc) return { cmd: mc[1], which };
   const mr = id.match(/^r\|(\d+)\|(\d+)$/);
@@ -60,7 +62,7 @@ export async function inviteAll() {
   for (const d of list) {
     setSetting('mirror:' + d.id, '1');
     st(d.id).seq = null;
-    const id = await sendWa(d.wa_phone, `שלום ${d.name} 👋\n✅ *הדרייבוט והריידר שלך עכשיו גם בוואטסאפ*\nהודעות משניהם מגיעות לכאן, ומה שתכתוב עובר לשניהם. רק לאחד: *דרייבוט* / *ריידר*.\nלכיבוי: *עצור*`);
+    const id = await sendWa(d.wa_phone, `שלום ${d.name} 👋\n✅ *הדרייבוט והריידר שלך עכשיו גם בוואטסאפ*\nהודעות משניהם מגיעות לכאן, ומה שתכתוב עובר לשניהם. רק לאחד: *דרייבוט* / *ריידר*.\nלכיבוי הבוט כאן: *כבה*`);
     if (id) n++;
     await new Promise(r => setTimeout(r, 4000 + Math.random() * 3000));
   }
@@ -239,9 +241,9 @@ export async function handlePrivate(d, text, quotedWaId, reply) {
   s.lastActive = Date.now();
   const t = text.trim();
 
-  if (/^(עצור|הפסק|stop)$/i.test(t)) {
+  if (/^(כבה|כבה בוט|stop)$/i.test(t)) {
     setSetting('mirror:' + d.id, '0');
-    return reply('⏸️ הדרייבוט בוואטסאפ כבוי. לחזרה כתוב *דרייבוט*');
+    return reply('⏸️ הבוט בוואטסאפ כבוי. לחזרה כתוב *דרייבוט*');
   }
   if (!d.tg_session) return reply(connectText(d));
   // מעבר בין הבוטים: "ריידר" / "דרייבוט"
@@ -271,13 +273,13 @@ export async function handlePrivate(d, text, quotedWaId, reply) {
     try { await pollOne(d); } catch {}
     if (first || /^(דרייבוט|התחל|start)$/i.test(t)) {
       setSetting('mirror_target:' + d.id, 'both');
-      await reply('✅ *הבוטים שלך מחוברים לוואטסאפ*\nהודעות מהדרייבוט 🤖 ומהריידר 🚕 יגיעו לכאן.\nמה שתכתוב עובר לשניהם. רק לאחד: *דרייבוט* / *ריידר*, ולחזרה לשניהם: *שניהם*.\nלכיבוי: *עצור*');
+      await reply('✅ *הבוטים שלך מחוברים לוואטסאפ*\nהודעות מהדרייבוט 🤖 ומהריידר 🚕 יגיעו לכאן.\nמה שתכתוב עובר לשניהם. רק לאחד: *דרייבוט* / *ריידר*, ולחזרה לשניהם: *שניהם*.\nלכיבוי הבוט כאן: *כבה*');
       if (/^(דרייבוט|התחל|start)$/i.test(t)) return;
     }
   }
   // לאיזה בוט: אם השבת על הודעה — לבוט שלה; אחרת לבוט הפעיל
-  const which = (quotedWaId && s.byWa.get(quotedWaId)) || targetOf(d.id);
-  if (which === 'drive' && busyDispatchers.has(d.id)) return reply('⏳ רגע — המערכת מתעדת עכשיו נסיעה שלך מהקבוצה. נסה שוב בעוד חצי דקה');
+  const quotedWhich = quotedWaId && s.byWa.get(quotedWaId);
+  let which = quotedWhich || targetOf(d.id);
 
   // מספר = לחיצה על כפתור (של ההודעה שעליה השבת, או של התפריט האחרון)
   const num = t.match(/^(\d{1,2})$/);
@@ -285,12 +287,56 @@ export async function handlePrivate(d, text, quotedWaId, reply) {
   if (num && Number(num[1]) >= 1 && Number(num[1]) <= list.length) {
     const it = list[Number(num[1]) - 1];
     const ch = parseChoiceId(it.id);
+    if (ch?.ask) return handleAsk(d, ch.ask, reply);
     if (ch) return handleButton(d, ch.msgId, ch.idx, reply, ch.cmd || (ch.msgId == null ? it.cmd : null), ch.rich, ch.which);
   }
-  // אחרת — הטקסט עובר כמו שהוא לדרייבוט
-  const to = which === 'both' ? ['drive', 'rider'] : [which];
+
+  // "עצור" — עוצר את ההפצה בבוטים שאליהם נשלח החיפוש האחרון
+  if (/^(עצור|הפסק)$/.test(t) && !quotedWhich) {
+    const to = s.lastSearch && Date.now() - s.lastSearch.at < 6 * 3600e3 ? s.lastSearch.to : (which === 'both' ? ['drive', 'rider'] : [which]);
+    return sendTo(d, t, to, reply);
+  }
+
+  // "פ ..." (חיפוש / פנוי) — שואלים בכפתורים לאן לשלוח
+  if (/^פ(\s|$)/.test(t) && !quotedWhich && riderOn(d.id)) {
+    s.pendingAsk = { text: t, at: Date.now() };
+    const opts = [
+      { id: 'ask|drive', title: '🤖 רק בדרייבוט', desc: '' },
+      { id: 'ask|rider', title: '🚕 רק בריידר', desc: '' },
+      { id: 'ask|both', title: '🤖🚕 בשניהם', desc: '' },
+    ];
+    const mode = getSetting('mirror_ui') || 'buttons';
+    let msg = `🔎 *איפה לחפש?*\n${t}`;
+    if (mode !== 'buttons') msg += '\n━━━━━━━━━━\n' + opts.map((o, i) => `*${i + 1}* ${o.title}`).join('\n') + '\n\n↩️ השב במספר';
+    msg += '\n\n⏹️ *עצור* — עוצר את ההפצה';
+    const waId = await sendWa(d.wa_phone, msg, opts, 'איפה לחפש?');
+    s.lastMenu = { msgId: null, n: 3, list: opts };
+    if (waId) { s.listByWa = s.listByWa || new Map(); s.listByWa.set(waId, opts); }
+    return;
+  }
+
+  // אחרת — הטקסט עובר כמו שהוא לבוט/ים
+  return sendTo(d, t, which === 'both' ? ['drive', 'rider'] : [which], reply);
+}
+
+async function sendTo(d, t, to, reply) {
+  const busy = busyDispatchers.has(d.id);
   for (const w of to) {
+    if (w === 'rider' && !riderOn(d.id)) continue;
     if (w === 'drive' && busy) { await reply('⏳ לדרייבוט לא נשלח — המערכת מתעדת עכשיו נסיעה שלך מהקבוצה. נסה שוב בעוד חצי דקה'); continue; }
     try { await mirrorSend(d, t, w); } catch (e) { await reply(`❌ לא נשלח ל${NAME[w]}: ` + (e.errorMessage || e.message)); }
   }
+}
+
+// בחירה בכפתור "איפה לחפש"
+export async function handleAsk(d, ask, reply) {
+  const s = st(d.id);
+  s.lastActive = Date.now();
+  const p = s.pendingAsk;
+  if (!p || Date.now() - p.at > 30 * 60e3) return reply('⌛ הבחירה פגה — כתוב שוב את החיפוש');
+  s.pendingAsk = null;
+  const to = ask === 'both' ? ['drive', 'rider'] : [ask === 'rider' ? 'rider' : 'drive'];
+  s.lastSearch = { to, at: Date.now() };
+  await sendTo(d, p.text, to, reply);
+  await reply(`✅ נשלח ${ask === 'both' ? 'לדרייבוט ולריידר' : 'ל' + NAME[to[0]]}\n⏹️ *עצור* — עוצר את ההפצה`);
 }

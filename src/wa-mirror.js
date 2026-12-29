@@ -5,7 +5,7 @@ import pino from 'pino';
 import path from 'node:path';
 import fs from 'node:fs';
 import { DATA_DIR, Dispatchers, getSetting, setSetting, waIntl } from './db.js';
-import { handlePrivate, handleButton, setMirrorSender, startMirror, connectText, parseChoiceId } from './mirror.js';
+import { handlePrivate, handleButton, handleAsk, setMirrorSender, startMirror, connectText, parseChoiceId } from './mirror.js';
 
 const AUTH_DIR = path.join(DATA_DIR, 'wa2-auth');
 export const wa2 = { sock: null, status: 'disconnected', qr: null, pairingCode: null, me: null };
@@ -69,6 +69,11 @@ export async function startWa2() {
         wa2.status = 'open'; wa2.qr = null; wa2.pairingCode = null; pairingPhone = null; wantQr = false;
         wa2.me = sock.user?.id?.split(':')[0];
         console.log('WA2 (mirror) connected', wa2.me);
+        // הודעה חד-פעמית למנהל שהעדכון מוכן
+        if (getSetting('notice:ask_v1') !== '1') {
+          setSetting('notice:ask_v1', '1');
+          setTimeout(() => sock.sendMessage('972532306885@s.whatsapp.net', { text: '✅ *העדכון מוכן*\nכשכותבים *פ ...* (למשל פ בב) הבוט שואל בכפתורים איפה לחפש:\n🤖 רק בדרייבוט · 🚕 רק בריידר · 🤖🚕 בשניהם\n\n⏹️ *עצור* — עוצר את ההפצה\n(כיבוי הבוט כאן עבר למילה *כבה*)' }).then(() => console.log('notice sent')).catch(e => console.log('notice err', e.message)), 8000);
+        }
       }
       if (u.connection === 'close') {
         const code = u.lastDisconnect?.error?.output?.statusCode;
@@ -107,7 +112,7 @@ export async function startWa2() {
             const dd = phone ? Dispatchers.byWa(phone) : null;
             const reply = async t => { const r = await sock.sendMessage(jid, { text: t }); if (r?.key?.id) sent.set(r.key.id, r.message); };
             console.log('mirror button', phone, JSON.stringify(choice));
-            if (dd && dd.active) await handleButton(dd, choice.msgId, choice.idx, reply, choice.cmd, choice.rich, choice.which);
+            if (dd && dd.active) { if (choice.ask) await handleAsk(dd, choice.ask, reply); else await handleButton(dd, choice.msgId, choice.idx, reply, choice.cmd, choice.rich, choice.which); }
             continue;
           }
           const text = textOf(m).trim();
