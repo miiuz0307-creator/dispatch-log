@@ -40,6 +40,8 @@ export function parseChoiceId(raw) {
   let id = String(raw || '');
   let which = 'drive';
   if (id.startsWith('R:')) { which = 'rider'; id = id.slice(2); }
+  const max = id.match(/^ax\|(\w+)\|(\d+)\|(\w+)$/);
+  if (max) return { ax: { which: max[1], key: max[2], h: max[3] } };
   const mact = id.match(/^act\|(\w+)\|(\d+)$/);
   if (mact) return { act: { which: mact[1], key: mact[2] } };
   const ms = id.match(/^sr\|(cont|menu|new)$/);
@@ -361,7 +363,7 @@ async function sendNow(d, s, ev, which, isEdit, tkey) {
       live.actKey = actKey;
       if (n) {
         const fresh = actTrack(s, which, actKey, ev.msg.id);
-        if (fresh) await sendWa(d.wa_phone, '⚙️ *פעולות לנסיעה*\nלחץ כדי לראות את הפעולות העדכניות (עצירת פרסום, סגירה, ביטול…)', [{ id: `act|${which}|${actKey}`, title: '⚙️ פעולות לנסיעה', desc: '' }], null, { quoteId: textId });
+        if (fresh) await sendActList(d, s, which, actKey, list, menuTitle, textId);
       }
       await reactFor(d, r, raw);
       return;
@@ -495,6 +497,7 @@ export async function handlePrivate(d, text, quotedWaId, reply, incoming) {
     if (ch?.ask) return handleAsk(d, ch.ask, reply);
     if (ch?.quick) return handleQuick(d, ch.quick, reply);
     if (ch?.act) return handleAct(d, ch.act, reply);
+    if (ch?.ax) return handleAx(d, ch.ax, reply);
     if (ch?.role) return handleRole(d, ch.role, reply);
     if (ch) return handleButton(d, ch.msgId, ch.idx, reply, ch.cmd || (ch.msgId == null ? it.cmd : null), ch.rich, ch.which);
   }
@@ -511,6 +514,7 @@ export async function handlePrivate(d, text, quotedWaId, reply, incoming) {
       if (ch?.ask) return handleAsk(d, ch.ask, reply);
       if (ch?.quick) return handleQuick(d, ch.quick, reply);
       if (ch?.role) return handleRole(d, ch.role, reply);
+      if (ch?.ax) return handleAx(d, ch.ax, reply);
     }
   }
 
@@ -847,20 +851,44 @@ function actTrack(s, which, key, tgId) {
   if (s.acts.size > 100) s.acts.delete(s.acts.keys().next().value);
   return fresh;
 }
+const hashT = t => { let h = 0; for (const ch of String(t).replace(/[\d\s.,:]+/g, '')) h = (h * 31 + ch.codePointAt(0)) >>> 0; return h.toString(36); };
+// רשימת הפעולות של הנסיעה — נפתחת ישר בלחיצה. כל פעולה מזוהה לפי השם שלה, כך שהיא עובדת גם אחרי שהדרייבוט עדכן את הכפתורים
+async function sendActList(d, s, which, actKey, list, menuTitle, quoteId, title) {
+  const items = list.map(it => ({ ...it, id: `ax|${which}|${actKey}|${hashT(it.title)}` }));
+  const waId = await sendWa(d.wa_phone, `⚙️ *פעולות לנסיעה*${title ? `\n🚖 ${title}` : ''}`, items, menuTitle || 'פעולות לנסיעה', quoteId ? { quoteId } : {});
+  if (waId) { s.byWa.set(waId, which); s.listByWa = s.listByWa || new Map(); s.listByWa.set(waId, items); }
+  s.lastMenu = { msgId: null, n: items.length, list: items, at: Date.now() };
+}
+async function currentActs(d, s, which, key) {
+  const t = s.acts?.get(which + '|' + key);
+  if (!t) return null;
+  const c = await mirrorConv(d, t.which);
+  const [m] = await c.client.getMessages(c.bot, { ids: [t.tgId] });
+  if (!m) return null;
+  return { m, ...format({ msg: m, text: msgText(m) }, t.which) };
+}
+export async function handleAx(d, ax, reply) {
+  const s = st(d.id);
+  touch(d);
+  try {
+    const cur = await currentActs(d, s, ax.which, ax.key);
+    if (!cur) return reply('⌛ הפעולות לנסיעה הזו כבר לא זמינות — כתוב *תפריט*');
+    const it = (cur.list || []).find(x => hashT(x.title) === ax.h);
+    if (!it) {
+      await reply('ℹ️ הפעולה הזו כבר לא זמינה — הנה הפעולות העדכניות:');
+      return sendActList(d, s, ax.which, ax.key, cur.list || [], cur.menuTitle, null, rideTitleOf(clean(msgText(cur.m))));
+    }
+    const ch = parseChoiceId(it.id);
+    if (ch) return handleButton(d, ch.msgId, ch.idx, reply, ch.cmd || (ch.msgId == null ? it.cmd : null), ch.rich, ch.which);
+  } catch (e) { await reply('❌ ' + (e.errorMessage || e.message)); }
+}
 export async function handleAct(d, act, reply) {
   const s = st(d.id);
   touch(d);
-  const t = s.acts?.get(act.which + '|' + act.key);
-  if (!t) return reply('⌛ הפעולות לנסיעה הזו כבר לא זמינות — כתוב *תפריט*');
   try {
-    const c = await mirrorConv(d, t.which);
-    const [m] = await c.client.getMessages(c.bot, { ids: [t.tgId] });
-    if (!m) return reply('❌ הנסיעה לא נמצאה בדרייבוט');
-    const { n, list, menuTitle } = format({ msg: m, text: msgText(m) }, t.which);
-    if (!n) return reply('ℹ️ אין כרגע פעולות לנסיעה הזו');
-    const title = rideTitleOf(clean(msgText(m)));
-    const waId = await sendWa(d.wa_phone, `⚙️ *פעולות לנסיעה*${title ? `\n🚖 ${title}` : ''}`, list, menuTitle || 'פעולות');
-    if (waId) { s.byWa.set(waId, t.which); s.listByWa = s.listByWa || new Map(); s.listByWa.set(waId, list); }
-    s.lastMenu = { msgId: m.id, n, list };
+    const cur = await currentActs(d, s, act.which, act.key);
+    if (!cur) return reply('⌛ הפעולות לנסיעה הזו כבר לא זמינות — כתוב *תפריט*');
+    if (!cur.n) return reply('ℹ️ אין כרגע פעולות לנסיעה הזו');
+    await sendActList(d, s, act.which, act.key, cur.list, cur.menuTitle, null, rideTitleOf(clean(msgText(cur.m))));
   } catch (e) { await reply('❌ ' + (e.errorMessage || e.message)); }
 }
