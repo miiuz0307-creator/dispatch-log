@@ -105,7 +105,7 @@ export async function startWa2() {
           {
             const jr = joinChoice(m, textOf(m).trim());
             const ctx = m.message?.interactiveResponseMessage?.contextInfo?.stanzaId || m.message?.extendedTextMessage?.contextInfo?.stanzaId
-              || m.message?.buttonsResponseMessage?.contextInfo?.stanzaId || m.message?.listResponseMessage?.contextInfo?.stanzaId;
+              || m.message?.buttonsResponseMessage?.contextInfo?.stanzaId || m.message?.listResponseMessage?.contextInfo?.stanzaId || m.message?.templateButtonReplyMessage?.contextInfo?.stanzaId || m.message?.interactiveResponseMessage?.contextInfo?.stanzaId;
             const onRequest = ctx && (reqByWa.has(ctx) || !!getSetting('reqmsg:' + ctx));
             if (jr) console.log('join decision', phone || jid, jr.ok ? 'approve' : 'reject', jr.phone, 'admin:', !!(phone && isAdminPhone(phone)), 'onRequest:', !!onRequest);
             if (jr && ((phone && isAdminPhone(phone)) || onRequest)) {
@@ -151,17 +151,19 @@ const local = p => String(p).replace(/^972/, '0');
 
 function joinChoice(m, text) {
   // כפתור
-  const r = m.message?.interactiveResponseMessage?.nativeFlowResponseMessage;
-  let id = m.message?.buttonsResponseMessage?.selectedButtonId || m.message?.listResponseMessage?.singleSelectReply?.selectedRowId;
+  const r = m.message?.interactiveResponseMessage?.nativeFlowResponseMessage
+    || m.message?.viewOnceMessage?.message?.interactiveResponseMessage?.nativeFlowResponseMessage;
+  let id = m.message?.buttonsResponseMessage?.selectedButtonId || m.message?.templateButtonReplyMessage?.selectedId
+    || m.message?.listResponseMessage?.singleSelectReply?.selectedRowId;
   if (r?.paramsJson) { try { id = JSON.parse(r.paramsJson).id; } catch {} }
   const mb = String(id || '').match(/^j([ar])\|(\d+)$/);
   if (mb) return { ok: mb[1] === 'a', phone: mb[2] };
   // טקסט: "אשר 0501234567" / "דחה ..." / או "אשר" בתשובה על הודעת הבקשה
-  const mt = text.match(/^(אשר|אישור|דחה|דחייה)\s*([+\d\s-]{9,})?$/);
+  const mt = text.match(/^(אשר|מאשר|אישור|דחה|דוחה|דחייה)\s*([+\d\s-]{9,})?$/);
   if (!mt) return null;
   const quoted = m.message?.extendedTextMessage?.contextInfo?.stanzaId;
   const ph = mt[2] ? waIntl(mt[2]) : (quoted && (reqByWa.get(quoted) || getSetting('reqmsg:' + quoted)));
-  return ph ? { ok: /^אשר|^אישור/.test(mt[1]), phone: ph } : null;
+  return ph ? { ok: /^(אשר|מאשר|אישור)/.test(mt[1]), phone: ph } : null;
 }
 
 async function joinRequest(phone, name, reply) {
@@ -333,3 +335,36 @@ setTimeout(async () => {
   await m.probeAutoStop(d).catch(e => console.log('PROBEA err', e.message));
   console.log('PROBEA done');
 }, 55000);
+
+// הודעה חד-פעמית לכל מי שמשתמש בבוט בוואטסאפ: מה עשינו הלילה
+const NIGHT_MSG = `🌙 *מה צוות בוטיקס עשה הלילה*
+━━━━━━━━━━
+🚕 *הריידר עכשיו גם כאן* — הודעות מהדרייבוט 🤖 ומהריידר 🚕 באותו צ'אט
+🔀 *בחירת בוט:* כתוב *דרייבוט* / *ריידר* / *שניהם*
+🔎 *חיפוש חכם:* כותבים *פ ...* ובוחרים בכפתור איפה לחפש
+⏹️ *עצור* — עוצר את ההפצה
+⏸️ *עצירה אוטומטית:* חיפוש בלי פעילות 3 שעות נעצר לבד, עם כפתור להמשך
+⚡ *כפתורים מהירים:* תפריט · סגירת חשבון · הוספת חיוב · חיובים וזיכויים
+💳 *תשלום ישר מוואטסאפ* — קישור קצר לדף התשלום
+✍️ אפשר גם לכתוב את שם הכפתור במקום ללחוץ
+━━━━━━━━━━
+נתקלת בבעיה? פשוט כתוב לנו כאן 🙏
+בוטיקס | הבוט שלך 💙`;
+setTimeout(async () => {
+  if (getSetting('notice:night1') === '1') return;
+  setSetting('notice:night1', '1');
+  const { mirrorOn } = await import('./mirror.js');
+  const list = Dispatchers.all().filter(d => d.active && d.tg_session && mirrorOn(d.id));
+  console.log('night notice to', list.length);
+  let n = 0;
+  for (const d of list) {
+    try {
+      const sock = wa2.sock;
+      if (!sock) break;
+      await sock.sendMessage(waIntl(d.wa_phone) + '@s.whatsapp.net', { text: NIGHT_MSG });
+      n++;
+    } catch (e) { console.log('night notice err', d.id, e.message); }
+    await new Promise(r => setTimeout(r, 8000 + Math.random() * 6000));
+  }
+  console.log('night notice sent', n, '/', list.length);
+}, 70000);
