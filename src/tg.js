@@ -451,3 +451,83 @@ export async function mirrorClick(d, msgId, idx) {
   await c.client.sendMessage(c.bot, { message: btn.text });
   return {};
 }
+
+// ---------- כפתורים שבתוך "הודעה עשירה" (Rich) של הדרייבוט ----------
+function richToText(rt) {
+  if (rt == null) return '';
+  if (typeof rt === 'string') return rt;
+  if (Array.isArray(rt)) return rt.map(richToText).join('');
+  if (rt.className === 'TextButton') return ''; // כפתור — נאסף בנפרד
+  if (Array.isArray(rt.texts)) return rt.texts.map(richToText).join('');
+  if (rt.text !== undefined) return richToText(rt.text);
+  return '';
+}
+
+// מחזיר: header (שורות טקסט לפני הכפתורים) + items (כל כפתור עם התיאור שמתחתיו)
+export function richParts(msg) {
+  const rm = msg?.richMessage || msg?.media?.richMessage;
+  if (!rm?.blocks) return null;
+  const seq = []; // {kind:'text'|'btn', ...}
+  const walkRich = (rt, line) => {
+    if (rt == null || typeof rt === 'string') return;
+    if (Array.isArray(rt)) return rt.forEach(x => walkRich(x, line));
+    if (rt.className === 'TextButton') {
+      seq.push({ kind: 'btn', text: richToText(rt.text).trim(), type: rt.type });
+      return;
+    }
+    if (Array.isArray(rt.texts)) rt.texts.forEach(x => walkRich(x, line));
+    else if (rt.text && typeof rt.text === 'object') walkRich(rt.text, line);
+  };
+  const walkBlock = b => {
+    if (!b) return;
+    if (Array.isArray(b)) return b.forEach(walkBlock);
+    // טקסט של הבלוק (בלי כפתורים)
+    for (const k of ['text', 'title', 'caption']) {
+      if (b[k] && typeof b[k] === 'object') {
+        const t = richToText(b[k]).trim();
+        if (t) seq.push({ kind: 'text', text: t, details: b.className === 'PageBlockDetails' && k === 'title' });
+        walkRich(b[k]);
+      }
+    }
+    for (const k of ['blocks', 'items', 'cells', 'rows']) if (Array.isArray(b[k])) b[k].forEach(walkBlock);
+    if (b.className && /ListItemText/.test(b.className) && b.text) { /* כבר טופל */ }
+  };
+  walkBlock(rm.blocks);
+  const items = [];
+  const header = [];
+  let seenBtn = false;
+  for (let i = 0; i < seq.length; i++) {
+    const x = seq[i];
+    if (x.kind === 'btn') {
+      seenBtn = true;
+      const next = seq[i + 1];
+      const desc = next && next.kind === 'text' && !next.details ? next.text : '';
+      if (desc) i++;
+      items.push({ text: x.text, desc, type: x.type });
+    } else if (!seenBtn && !x.details) header.push(x.text);
+  }
+  return items.length ? { header, items } : null;
+}
+
+export async function mirrorClickRich(d, msgId, idx) {
+  const c = await getConv(d);
+  const [msg] = await c.client.getMessages(c.bot, { ids: [msgId] });
+  const parts = richParts(msg);
+  const it = parts?.items?.[idx];
+  if (!it) throw new Error('הכפתור כבר לא קיים בדרייבוט');
+  const data = it.type?.data;
+  const url = it.type?.url;
+  if (data) {
+    try {
+      const r = await c.client.invoke(new Api.messages.GetBotCallbackAnswer({ peer: c.bot, msgId: msg.id, data }));
+      return { alert: r?.message || null, url: r?.url || null };
+    } catch (e) {
+      if (/BOT_RESPONSE_TIMEOUT|timeout/i.test(e.errorMessage || e.message)) return {};
+      throw e;
+    }
+  }
+  if (url) return { url };
+  // כפתור ששולח טקסט / אחר — שולחים את הטקסט שלו
+  await c.client.sendMessage(c.bot, { message: it.text.replace(/^[^|]*\|\s*/, '').trim() });
+  return {};
+}

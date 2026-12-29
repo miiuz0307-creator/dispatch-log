@@ -1,7 +1,7 @@
 // "מראה": הדרייבוט של כל סדרן — בצ'אט פרטי בוואטסאפ עם הבוט.
 // הודעות הדרייבוט מגיעות לוואטסאפ (עם כפתורים ממוספרים), ומה שהסדרן כותב/בוחר עובר לדרייבוט מהחשבון שלו.
 import { Dispatchers, getSetting, setSetting } from './db.js';
-import { mirrorConv, mirrorSend, mirrorClick, buttonsOfMsg, msgText } from './tg.js';
+import { mirrorConv, mirrorSend, mirrorClick, mirrorClickRich, richParts, buttonsOfMsg, msgText } from './tg.js';
 import { busyDispatchers } from './flow.js';
 
 let sendWa = async () => null; // (phone, text) => waMsgId
@@ -49,6 +49,24 @@ const clean = t => String(t || '').replace(/[\u200e\u200f]/g, '').replace(/\n{3,
 function format(ev) {
   const btns = buttonsOfMsg(ev.msg);
   const mode = getSetting('mirror_ui') || 'buttons';
+  // הודעה עשירה עם כפתורים בתוכה — משתמשים במבנה האמיתי שלה
+  let rp = null;
+  try { rp = richParts(ev.msg); } catch (e) { console.log('richParts', e.message); }
+  if (rp) {
+    const list = rp.items.map((it, i) => ({ id: `r|${ev.msg.id}|${i}`, title: it.text.replace(/\s*\|\s*/, ' ').trim() || String(i + 1), desc: it.desc, msgId: ev.msg.id,
+      cmd: (it.text.match(/\|\s*([א-ת]{1,4})\s*[•·]/) || [])[1] }));
+    btns.forEach((b, i) => {
+      const t = clean(b.text);
+      if (list.some(x => x.title.replace(/\s/g, '') === t.replace(/\s*\|\s*/, ' ').trim().replace(/\s/g, ''))) return;
+      list.push({ id: `b|${ev.msg.id}|${i}`, title: t.replace(/\s*\|\s*/, ' ').trim(), desc: '', msgId: ev.msg.id });
+    });
+    let out = `🤖 *דרייבוט*\n${rp.header.join('\n').trim() || '(הודעה)'}`;
+    if (list.length && mode !== 'buttons') {
+      out += '\n━━━━━━━━━━\n' + list.map((b, i) => `*${i + 1}* ${b.title}${b.desc ? `\n     _${b.desc}_` : ''}`).join('\n');
+      if (mode === 'numbers') out += '\n\n↩️ השב במספר כדי ללחוץ';
+    }
+    return { text: out, n: list.length, list };
+  }
   const lines = clean(ev.text).split('\n');
   const RE_CMD = /^\s*(\S*)\s*\|\s*([א-ת]{1,4})\s*[•·]\s*(.+)$/;   // "📣 | נק • נסיעה קיימת"
   const RE_ITEM = /^\s*(\S*)\s*\|\s*([^•·|]{2,40})$/;             // "⚙️ | הגדרות סדרן" (בלי פקודה)
@@ -97,18 +115,33 @@ function format(ev) {
 }
 
 // לחיצה על כפתור / בחירה בסקר בוואטסאפ
-export async function handleButton(d, msgId, idx, reply, cmd) {
+export async function handleButton(d, msgId, idx, reply, cmd, rich) {
   if (cmd) return handlePrivate(d, cmd, null, reply); // פקודת טקסט (נ, נק, ס...) — נשלחת לדרייבוט
   st(d.id).lastActive = Date.now();
   if (busyDispatchers.has(d.id)) return reply('⏳ רגע — המערכת מתעדת עכשיו נסיעה שלך מהקבוצה. נסה שוב בעוד חצי דקה');
   try {
-    const r = await mirrorClick(d, msgId, idx);
+    const r = rich ? await mirrorClickRich(d, msgId, idx) : await mirrorClick(d, msgId, idx);
     if (r?.alert) await reply('💬 ' + r.alert);
     if (r?.url) await reply('🔗 ' + r.url);
   } catch (e) { await reply('❌ ' + e.message); }
 }
 
+let dumps = 0;
+function dumpRich(msg) {
+  if (dumps >= 6 || !msg?.richMessage) return;
+  dumps++;
+  const seen = new WeakSet();
+  const j = JSON.stringify(msg.richMessage, (k, v) => {
+    if (k === 'photos' || k === 'documents' || k === 'originalArgs') return undefined;
+    if (v && typeof v === 'object') { if (seen.has(v)) return undefined; seen.add(v); }
+    if (v && v.type === 'Buffer') return '<buf>';
+    return v;
+  });
+  console.log('RICH', j.slice(0, 3500));
+}
+
 async function forward(d, s, ev) {
+  dumpRich(ev.msg);
   const prev = s.lastText.get(ev.msg.id);
   const txt = clean(ev.text);
   const btnSig = buttonsOfMsg(ev.msg).map(b => b.text).join('|');
@@ -181,6 +214,8 @@ export async function handlePrivate(d, text, quotedWaId, reply) {
     const it = list[Number(num[1]) - 1];
     const mb = String(it.id).match(/^b\|(\d+)\|(\d+)$/);
     if (mb) return handleButton(d, Number(mb[1]), Number(mb[2]), reply);
+    const mr = String(it.id).match(/^r\|(\d+)\|(\d+)$/);
+    if (mr) return handleButton(d, Number(mr[1]), Number(mr[2]), reply, null, true);
     if (it.cmd) { try { await mirrorSend(d, it.cmd); } catch (e) { await reply('❌ ' + e.message); } return; }
   }
   // אחרת — הטקסט עובר כמו שהוא לדרייבוט
