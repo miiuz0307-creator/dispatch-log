@@ -200,7 +200,7 @@ async function pollOne(d, which = 'drive') {
   if (s.seq === null) { s.seqs = {}; s.seq = 0; } // איפוס (הפעלה מחדש) — לא שולחים הודעות ישנות
   const c = await mirrorConv(d, which);
   await c.poll();
-  if (s.seqs[which] == null || (which === 'drive' && busyDispatchers.has(d.id))) { s.seqs[which] = c.seq; return; } // בזמן תיעוד אוטומטי — לא מעבירים
+  if (s.seqs[which] == null || s.probing || (which === 'drive' && busyDispatchers.has(d.id))) { s.seqs[which] = c.seq; return; } // בזמן תיעוד אוטומטי — לא מעבירים
   const evs = c.events.filter(e => e.seq > s.seqs[which]);
   s.seqs[which] = c.seq;
   for (const ev of evs) await forward(d, s, ev, which);
@@ -421,4 +421,46 @@ export async function handleQuick(d, key, reply) {
   const it = QUICK[role].find(o => o.key === key) || QUICK.driver.concat(QUICK.dispatcher).find(o => o.key === key);
   if (!it) return reply('❌ הכפתור לא מוכר — כתוב *דרייבוט* לתפריט');
   return sendTo(d, it.send, ['drive'], reply);
+}
+
+// ---------- בדיקה אוטומטית של פקודות (לוג בלבד, לא מעביר לוואטסאפ) ----------
+function describeMsg(m) {
+  let rp = null; try { rp = richParts(m); } catch {}
+  const btns = buttonsOfMsg(m).map(b => clean(b.text));
+  const items = rp ? rp.items.map(i => clean(i.text)) : [];
+  return `#${m.id} text=${JSON.stringify(clean(rp ? rp.header.join(' / ') : msgText(m)).slice(0, 250))} btns=${JSON.stringify(btns)} rich=${JSON.stringify(items)} title=${JSON.stringify(rp?.title || '')}`;
+}
+export async function probe(d, steps) {
+  const s = st(d.id);
+  s.probing = true;
+  try {
+    for (const [which, text] of steps) {
+      const c = await mirrorConv(d, which);
+      await c.poll();
+      const cur = c.seq;
+      if (text.startsWith('click:')) {
+        const want = text.slice(6);
+        const [last] = await c.client.getMessages(c.bot, { limit: 1 });
+        let rp = null; try { rp = richParts(last); } catch {}
+        const bi = buttonsOfMsg(last).findIndex(b => clean(b.text).includes(want));
+        const ri = rp ? rp.items.findIndex(i => clean(i.text).includes(want)) : -1;
+        console.log('PROBE', which, 'click', want, 'btn', bi, 'rich', ri);
+        try { if (bi >= 0) await mirrorClick(d, last.id, bi, which); else if (ri >= 0) await mirrorClickRich(d, last.id, ri, which); } catch (e) { console.log('PROBE click err', e.message); }
+      } else {
+        await mirrorSend(d, text, which);
+        console.log('PROBE', which, 'sent', JSON.stringify(text));
+      }
+      const end = Date.now() + 12000;
+      let seen = 0;
+      while (Date.now() < end) {
+        await new Promise(r => setTimeout(r, 1500));
+        try { await c.poll(); } catch {}
+        const evs = c.events.filter(e => e.seq > cur);
+        if (evs.length > seen) { for (const ev of evs.slice(seen)) console.log('PROBE', which, '<-', describeMsg(ev.msg)); seen = evs.length; }
+        if (seen && Date.now() > end - 6000) break;
+      }
+      if (!seen) console.log('PROBE', which, '<- (no reply)');
+      await new Promise(r => setTimeout(r, 2500));
+    }
+  } finally { s.probing = false; s.seq = null; }
 }
