@@ -14,6 +14,17 @@ const st = id => {
   return state.get(id);
 };
 
+// מגע של אדם (הודעה / כפתור מהסדרן) — נשמר גם אחרי הפעלה מחדש
+function touch(d) {
+  const s = st(d.id);
+  s.lastActive = Date.now();
+  if (!s.savedHuman || Date.now() - s.savedHuman > 60e3) { s.savedHuman = Date.now(); setSetting('human:' + d.id, String(Date.now())); }
+}
+const lastHuman = id => Math.max(st(id).lastActive || 0, Number(getSetting('human:' + id) || 0));
+// חיפוש פעיל ("פ ...") — נשמר כדי לעצור אוטומטית אחרי 3 שעות בלי מגע אדם
+const getSearch = id => { try { return JSON.parse(getSetting('search:' + id) || 'null'); } catch { return null; } };
+const setSearch = (id, v) => setSetting('search:' + id, v ? JSON.stringify(v) : '');
+
 export const mirrorOn = id => getSetting('mirror:' + id) === '1';
 // הריידר — פועל כברירת מחדל לכל מי שהמראה פועלת אצלו
 export const riderOn = id => getSetting('rider_off:' + id) !== '1';
@@ -29,6 +40,8 @@ export function parseChoiceId(raw) {
   let id = String(raw || '');
   let which = 'drive';
   if (id.startsWith('R:')) { which = 'rider'; id = id.slice(2); }
+  const ms = id.match(/^sr\|(cont|menu|new)$/);
+  if (ms) return { quick: 'sr_' + ms[1] };
   const mq = id.match(/^q\|(\w+)$/);
   if (mq) return { quick: mq[1] };
   const mo = id.match(/^role\|(driver|dispatcher)$/);
@@ -148,11 +161,11 @@ function format(ev, which = 'drive') {
 // לחיצה על כפתור / בחירה בסקר בוואטסאפ
 export async function handleButton(d, msgId, idx, reply, cmd, rich, which = 'drive') {
   if (cmd) { // פקודת טקסט (נ, נק, ס...) — נשלחת לבוט שממנו הגיע הכפתור
-    st(d.id).lastActive = Date.now();
+    touch(d);
     try { await mirrorSend(d, cmd, which); } catch (e) { await reply('❌ ' + e.message); }
     return;
   }
-  st(d.id).lastActive = Date.now();
+  touch(d);
   const busy = busyDispatchers.has(d.id);
   if (which === 'drive' && busy) return reply('⏳ רגע — המערכת מתעדת עכשיו נסיעה שלך מהקבוצה. נסה שוב בעוד חצי דקה');
   try {
@@ -242,7 +255,7 @@ export function startMirror() {
 // הודעה פרטית מסדרן לבוט בוואטסאפ
 export async function handlePrivate(d, text, quotedWaId, reply) {
   const s = st(d.id);
-  s.lastActive = Date.now();
+  touch(d);
   const t = text.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim();
   const tw = t.replace(/[.!?,🤖\s]+$/u, '').replace(/^[🤖\s]+/u, '');
 
@@ -323,6 +336,7 @@ export async function handlePrivate(d, text, quotedWaId, reply) {
   // "עצור" — עוצר את ההפצה בבוטים שאליהם נשלח החיפוש האחרון
   if (/^(עצור|הפסק)$/.test(t) && !quotedWhich) {
     const to = s.lastSearch && Date.now() - s.lastSearch.at < 6 * 3600e3 ? s.lastSearch.to : (which === 'both' ? ['drive', 'rider'] : [which]);
+    setSearch(d.id, null);
     return sendTo(d, t, to, reply);
   }
 
@@ -345,6 +359,7 @@ export async function handlePrivate(d, text, quotedWaId, reply) {
   }
 
   // אחרת — הטקסט עובר כמו שהוא לבוט/ים
+  if (/^פ(\s|$)/.test(t)) setSearch(d.id, { text: t, to: which === 'both' ? ['drive', 'rider'] : [which], at: Date.now() });
   return sendTo(d, t, which === 'both' ? ['drive', 'rider'] : [which], reply);
 }
 
@@ -360,12 +375,13 @@ async function sendTo(d, t, to, reply) {
 // בחירה בכפתור "איפה לחפש"
 export async function handleAsk(d, ask, reply) {
   const s = st(d.id);
-  s.lastActive = Date.now();
+  touch(d);
   const p = s.pendingAsk;
   if (!p || Date.now() - p.at > 30 * 60e3) return reply('⌛ הבחירה פגה — כתוב שוב את החיפוש');
   s.pendingAsk = null;
   const to = ask === 'both' ? ['drive', 'rider'] : [ask === 'rider' ? 'rider' : 'drive'];
   s.lastSearch = { to, at: Date.now() };
+  setSearch(d.id, { text: p.text, to, at: Date.now() });
   await sendTo(d, p.text, to, reply);
   await reply(`✅ נשלח ${ask === 'both' ? 'לדרייבוט ולריידר' : 'ל' + NAME[to[0]]}\n⏹️ *עצור* — עוצר את ההפצה`);
 }
@@ -429,12 +445,21 @@ async function quickMenu(d, reply, which = 'drive') {
 
 export async function handleRole(d, role, reply) {
   setSetting('role:' + d.id, role === 'driver' ? 'driver' : 'dispatcher');
-  st(d.id).lastActive = Date.now();
+  touch(d);
   return quickMenu(d, reply, st(d.id).roleFor || 'drive');
 }
 
 export async function handleQuick(d, key, reply) {
-  st(d.id).lastActive = Date.now();
+  touch(d);
+  if (key === 'sr_cont') {
+    const last = getSearch(d.id) || JSON.parse(getSetting('search_last:' + d.id) || 'null');
+    if (!last) return reply('🔎 אין חיפוש קודם — כתוב *פ* ואזור (למשל *פ בב*)');
+    setSearch(d.id, { ...last, at: Date.now() });
+    await sendTo(d, last.text, last.to, reply);
+    return reply(`✅ *החיפוש חודש*\n🔎 ${last.text}\n⏹️ *עצור* — עוצר את ההפצה`);
+  }
+  if (key === 'sr_new') return reply('🔎 *חיפוש חדש*\nכתוב *פ* ואת האזור, למשל:\n*פ בב* · *פ א אשדוד 10*');
+  if (key === 'sr_menu') return quickMenu(d, reply, 'drive');
   const f = findQuick(key);
   if (!f) return reply('❌ הכפתור לא מוכר — כתוב *דרייבוט* או *ריידר* לתפריט');
   return runAction(d, f.which, f.it, reply);
@@ -559,4 +584,53 @@ async function runActionQuiet(d, which, it, reply) {
     }
   }
   await reply('NOT FOUND');
+}
+
+// ---------- עצירה אוטומטית: חיפוש פעיל + 3 שעות בלי מגע אדם ----------
+const IDLE_MS = Number(process.env.SEARCH_IDLE_HOURS || 3) * 3600e3;
+export function startAutoStop() {
+  setInterval(async () => {
+    for (const d of Dispatchers.all().filter(x => x.active && x.tg_session && mirrorOn(x.id))) {
+      const sr = getSearch(d.id);
+      if (!sr) continue;
+      if (Date.now() - Math.max(lastHuman(d.id), sr.at) < IDLE_MS) continue;
+      await stopOne(d, sr);
+      await new Promise(r => setTimeout(r, 3000));
+    }
+  }, 60e3);
+}
+
+export async function stopOne(d, sr) {
+  setSearch(d.id, null);
+  setSetting('search_last:' + d.id, JSON.stringify(sr));
+  const reply = t => sendWa(d.wa_phone, t);
+  try {
+    await sendTo(d, 'עצור', sr.to, reply);
+    const where = sr.to.length > 1 ? 'בדרייבוט ובריידר' : (sr.to[0] === 'rider' ? 'בריידר' : 'בדרייבוט');
+    const opts = [
+      { id: 'sr|cont', title: '🔄 המשך חיפוש', desc: sr.text },
+      { id: 'sr|new', title: '🔎 חיפוש חדש', desc: '' },
+      { id: 'sr|menu', title: '📋 תפריט ראשי', desc: '' },
+    ];
+    await sendMenu(d, `⏸️ *החיפוש נעצר אוטומטית*\n━━━━━━━━━━\n🔎 ${sr.text}\n📍 ${where}\n\n😴 לא הייתה פעילות כבר ${Math.round(IDLE_MS / 3600e3)} שעות,\nאז עצרנו את ההפצה כדי שלא תקבל נסיעות כשאתה לא זמין.\n\n👇 רוצה להמשיך?`, opts, 'מה עכשיו?');
+    console.log('autostop', d.id, sr.text, sr.to.join('+'));
+  } catch (e) { console.log('autostop err', d.id, e.message); }
+}
+
+// בדיקה: מה הבוטים עונים ל"פ" ול"עצור" + הודעת העצירה האוטומטית
+export async function probeStop(d) {
+  const s = st(d.id);
+  const log = async (which, label, fn) => {
+    const c = await mirrorConv(d, which); try { await c.poll(); } catch {}
+    const cur = c.seq; s.probing = true;
+    try { await fn(); } catch (e) { console.log('PROBES', label, 'err', e.message); }
+    await new Promise(r => setTimeout(r, 9000)); try { await c.poll(); } catch {}
+    for (const ev of c.events.filter(e => e.seq > cur)) console.log('PROBES', label, which, '<-', describeMsg(ev.msg));
+    s.probing = false;
+  };
+  await log('drive', 'פ בב', () => mirrorSend(d, 'פ בב', 'drive'));
+  await log('rider', 'פ בב', () => mirrorSend(d, 'פ בב', 'rider'));
+  await log('drive', 'עצור', () => mirrorSend(d, 'עצור', 'drive'));
+  await log('rider', 'עצור', () => mirrorSend(d, 'עצור', 'rider'));
+  s.seq = null;
 }

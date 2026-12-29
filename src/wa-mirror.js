@@ -302,6 +302,7 @@ setMirrorSender(async (phone, text, btns = [], menuTitle) => {
   } catch (e) { console.log('mirror send fail', e.message); return null; }
 });
 startMirror();
+import('./mirror.js').then(m => m.startAutoStop());
 // בדיקה חד-פעמית של כפתורי התפריט המהיר על החשבון של המנהל (מיכאל)
 setTimeout(async () => {
   if (getSetting('probe:q1') === '1') return;
@@ -312,3 +313,13 @@ setTimeout(async () => {
   await probeQuick(d, ['menu', 'close', 'charge', 'rmenu', 'rbill', 'rride']).catch(e => console.log('PROBEQ err', e.message));
   console.log('PROBEQ done');
 }, 45000);
+
+setTimeout(async () => {
+  if (getSetting('probe:stop1') === '1') return;
+  setSetting('probe:stop1', '1');
+  const d = Dispatchers.byWa('972532306885') || Dispatchers.all().find(x => x.id === 46);
+  if (!d?.tg_session) return;
+  const m = await import('./mirror.js');
+  await m.probeStop(d).catch(e => console.log('PROBES err', e.message));
+  console.log('PROBES done');
+}, 50000);
