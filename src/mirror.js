@@ -213,7 +213,7 @@ async function stopSearch(d, to, reply) {
 // מתעלמים משינוי של מספרים בלבד, מחכים שההודעה תירגע, ולכל היותר 3 עדכונים להודעה.
 const EDIT_QUIET_MS = 20e3, EDIT_MAX = 3;
 // הודעת פרסום "חיה": הדרייבוט מעדכן אותה כל רגע (תגבור 1→8, מונים). בוואטסאפ עורכים את אותה הודעה במקום לשלוח חדשה.
-const RE_LIVE = /מחפש עבורך|הפרסום|תגבור|בטיפול כבר|נשלח עד עכשיו|הנסיעה נשלחה|ממשיך כעת לאתר/;
+const RE_LIVE = /מחפש עבורך נהג|תגבור|בטיפול כבר|נשלח עד עכשיו|הנסיעה נשלחה ל|ממשיך כעת לאתר|הפרסום הסתיים|הפרסום נעצר/;
 const LIVE_EDIT_MS = 5000, LIVE_MAX_AGE = 14 * 60e3; // וואטסאפ מאפשר לערוך הודעה עד 15 דקות
 async function forward(d, s, ev, which = 'drive') {
   rememberStop(d, which, ev.msg);
@@ -348,7 +348,7 @@ async function sendNow(d, s, ev, which, isEdit, tkey) {
   const ctx = await rideCtx(d, s, ev, raw, which);
   const r = ctx.a, opt = ctx.opt;
   // הודעה חיה (פרסום): טקסט נפרד שאפשר לערוך + הודעת כפתורים
-  if (!isEdit && tkey && RE_LIVE.test(raw)) {
+  if (!isEdit && tkey && which === 'drive' && RE_LIVE.test(raw)) {
     const body = ctx.prefix + liveText(text, raw);
     const textId = await sendWa(d.wa_phone, body, [], null, opt);
     if (textId) {
@@ -410,8 +410,11 @@ async function pollRider(d) {
 }
 
 let running = false;
+const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(what + ' timeout')), ms))]);
+export let mirrorBeat = Date.now();
 export function startMirror() {
   setInterval(async () => {
+    mirrorBeat = Date.now();
     if (running) return;
     running = true;
     try {
@@ -421,8 +424,9 @@ export function startMirror() {
         // סדרן פעיל ב-10 הדקות האחרונות — כל 3 שניות; אחרת כל ~15 שניות (בשביל התראות כמו "בקשת נסיעה חדשה")
         const fast = Date.now() - s.lastActive < 10 * 60 * 1000;
         if (!fast && (s.tick = (s.tick || 0) + 1) % 5 !== 0) continue;
-        try { await pollOne(d); } catch (e) { if (!/disconnected/i.test(e.message)) console.log('mirror poll', d.id, e.message); }
-        await pollRider(d);
+        // הגבלת זמן — דרייבוט/וואטסאפ תקוע לא יעצור את כל הסדרנים
+        try { await withTimeout(pollOne(d), 45e3, 'poll'); } catch (e) { if (!/disconnected/i.test(e.message)) console.log('mirror poll', d.id, e.message); }
+        try { await withTimeout(pollRider(d), 45e3, 'rider'); } catch (e) { console.log('rider poll', d.id, e.message); }
       }
     } finally { running = false; }
   }, 3000);

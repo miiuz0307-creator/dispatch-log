@@ -69,6 +69,16 @@ export async function startWa2() {
         wa2.status = 'open'; wa2.qr = null; wa2.pairingCode = null; pairingPhone = null; wantQr = false;
         wa2.me = sock.user?.id?.split(':')[0];
         console.log('WA2 (mirror) connected', wa2.me);
+        wa2.lastIn = Date.now();
+        // שומר: בודק כל 2 דקות שהחיבור חי; אם לא — מתחבר מחדש
+        clearInterval(wa2.watchdog);
+        wa2.watchdog = setInterval(async () => {
+          if (sock !== wa2.sock) return clearInterval(wa2.watchdog);
+          try {
+            await Promise.race([sock.fetchStatus(sock.user.id), new Promise((_, rej) => setTimeout(() => rej(new Error('ping timeout')), 20000))]);
+          } catch (e) { console.log('WA2 watchdog: ping failed — reconnect', e.message); return restart(); }
+          if (Date.now() - (wa2.lastIn || 0) > 45 * 60e3) { console.log('WA2 watchdog: no incoming 45m — reconnect'); wa2.lastIn = Date.now(); restart(); }
+        }, 2 * 60e3);
         // הודעות חד-פעמיות (נשלחות פעם אחת בלבד)
         for (const [key, to, text] of [
           ['notice:fix_0548426432', '972548426432', '🔧 *עדכון מערכת — צוות טכני בוטיקס*\nהייתה תקלה זמנית שבגללה לא קיבלת מענה — היא תוקנה ✅\nאתה מוזמן לנסות שוב 🙏'],
@@ -92,6 +102,7 @@ export async function startWa2() {
       }
     });
     sock.ev.on('messages.upsert', async ({ messages, type }) => {
+      wa2.lastIn = Date.now();
       for (const m of messages) {
         try {
           const jid = m.key.remoteJid || '';
@@ -278,7 +289,8 @@ async function sendRaw(phone, text, btns, alwaysText) {
   } catch { return null; }
 }
 
-setMirrorSender(async (phone, text, btns = [], menuTitle, opt = {}) => {
+setMirrorSender((...args) => Promise.race([sendImpl(...args), new Promise(r => setTimeout(() => { console.log('wa send timeout'); r(null); }, 25000))]));
+async function sendImpl(phone, text, btns = [], menuTitle, opt = {}) {
   if (!wa2.sock || wa2.status !== 'open') return null;
   const sock = wa2.sock;
   const jid = `${phone}@s.whatsapp.net`;
@@ -312,7 +324,7 @@ setMirrorSender(async (phone, text, btns = [], menuTitle, opt = {}) => {
     }
     return r?.key?.id || null;
   } catch (e) { console.log('mirror send fail', e.message); return null; }
-});
+}
 startMirror();
 import('./mirror.js').then(m => m.startAutoStop());
 // בדיקה חד-פעמית של כפתורי התפריט המהיר על החשבון של המנהל (מיכאל)
