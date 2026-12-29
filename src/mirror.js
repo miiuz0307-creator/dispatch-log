@@ -322,10 +322,18 @@ async function pollOne(d, which = 'drive') {
   if (s.seq === null) { s.seqs = {}; s.seq = 0; } // איפוס (הפעלה מחדש) — לא שולחים הודעות ישנות
   const c = await mirrorConv(d, which);
   await c.poll();
-  if (s.seqs[which] == null || s.probing || (which === 'drive' && busyDispatchers.has(d.id))) { s.seqs[which] = c.seq; return; } // בזמן תיעוד אוטומטי — לא מעבירים
+  s.ignore = s.ignore || new Set();
+  const busy = which === 'drive' && busyDispatchers.has(d.id);
+  if (busy) s.quietUntil = Date.now() + 45e3; // תיעוד מקבוצת "מי קיבל" — גם התשובות המאוחרות של הדרייבוט לא עוברות
+  const quiet = which === 'drive' && Date.now() < (s.quietUntil || 0);
+  if (s.seqs[which] == null || s.probing || quiet) {
+    if (quiet) for (const e of c.events.filter(e => e.seq > (s.seqs[which] ?? c.seq))) s.ignore.add(which + ':' + e.msg.id);
+    if (s.ignore.size > 500) s.ignore.delete(s.ignore.values().next().value);
+    s.seqs[which] = c.seq; return;
+  }
   const evs = c.events.filter(e => e.seq > s.seqs[which]);
   s.seqs[which] = c.seq;
-  for (const ev of evs) await forward(d, s, ev, which);
+  for (const ev of evs) { if (s.ignore.has(which + ':' + ev.msg.id)) continue; await forward(d, s, ev, which); }
 }
 
 // ריידר שלא נגיש לסדרן — לא מנסים שוב כל 3 שניות
