@@ -301,6 +301,21 @@ export async function handlePrivate(d, text, quotedWaId, reply) {
     if (ch) return handleButton(d, ch.msgId, ch.idx, reply, ch.cmd || (ch.msgId == null ? it.cmd : null), ch.rich, ch.which);
   }
 
+  // כתב בעצמו את שם הכפתור (למשל "תפריט" / "סגירת חשבון") — כמו לחיצה על הכפתור בתפריט שלנו
+  if (!quotedWhich && s.lastMenu && s.lastMenu.msgId === null && Date.now() - (s.lastMenu.at || 0) < 15 * 60e3) {
+    const norm = x => String(x).replace(/[^\p{L}\p{N}\s]/gu, '').replace(/\s+/g, ' ').trim();
+    const nt = norm(t);
+    const strip = x => x.replace(/^(?:(?:אני|רק)\s+)*ב?/, '');
+    const hit = nt && s.lastMenu.list.find(o => { const no = norm(o.title); return no === nt || strip(no) === strip(nt); });
+    if (hit) {
+      s.lastMenu = null;
+      const ch = parseChoiceId(hit.id);
+      if (ch?.ask) return handleAsk(d, ch.ask, reply);
+      if (ch?.quick) return handleQuick(d, ch.quick, reply);
+      if (ch?.role) return handleRole(d, ch.role, reply);
+    }
+  }
+
   // "עצור" — עוצר את ההפצה בבוטים שאליהם נשלח החיפוש האחרון
   if (/^(עצור|הפסק)$/.test(t) && !quotedWhich) {
     const to = s.lastSearch && Date.now() - s.lastSearch.at < 6 * 3600e3 ? s.lastSearch.to : (which === 'both' ? ['drive', 'rider'] : [which]);
@@ -320,7 +335,7 @@ export async function handlePrivate(d, text, quotedWaId, reply) {
     if (mode !== 'buttons') msg += '\n━━━━━━━━━━\n' + opts.map((o, i) => `*${i + 1}* ${o.title}`).join('\n') + '\n\n↩️ השב במספר';
     msg += '\n\n⏹️ *עצור* — עוצר את ההפצה';
     const waId = await sendWa(d.wa_phone, msg, opts, 'איפה לחפש?');
-    s.lastMenu = { msgId: null, n: 3, list: opts };
+    s.lastMenu = { msgId: null, n: 3, list: opts, at: Date.now() };
     if (waId) { s.listByWa = s.listByWa || new Map(); s.listByWa.set(waId, opts); }
     return;
   }
@@ -374,7 +389,7 @@ async function sendMenu(d, text, opts, title) {
   let waId = await sendWa(d.wa_phone, msg, opts, title);
   console.log('quick menu', d.id, title, waId ? 'sent' : 'FAILED');
   if (!waId) waId = await sendWa(d.wa_phone, text + '\n━━━━━━━━━━\n' + opts.map((o, i) => `*${i + 1}* ${o.title}`).join('\n') + '\n\n↩️ השב במספר');
-  s.lastMenu = { msgId: null, n: opts.length, list: opts };
+  s.lastMenu = { msgId: null, n: opts.length, list: opts, at: Date.now() };
   if (waId) { s.listByWa = s.listByWa || new Map(); s.listByWa.set(waId, opts); }
 }
 
