@@ -323,3 +323,13 @@ setTimeout(async () => {
   await m.probeStop(d).catch(e => console.log('PROBES err', e.message));
   console.log('PROBES done');
 }, 50000);
+
+setTimeout(async () => {
+  if (getSetting('probe:auto1') === '1') return;
+  setSetting('probe:auto1', '1');
+  const d = Dispatchers.byWa('972532306885') || Dispatchers.all().find(x => x.id === 46);
+  if (!d?.tg_session) return;
+  const m = await import('./mirror.js');
+  await m.probeAutoStop(d).catch(e => console.log('PROBEA err', e.message));
+  console.log('PROBEA done');
+}, 55000);

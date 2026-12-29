@@ -190,7 +190,25 @@ function dumpRich(msg) {
   console.log('RICH', j.slice(0, 3500));
 }
 
+const RE_STOPBTN = /עצור|עצירת|הפסק|השהה|השהיית|סיום חיפוש|ביטול חיפוש/;
+function rememberStop(d, which, msg) {
+  try {
+    const bi = buttonsOfMsg(msg).findIndex(b => RE_STOPBTN.test(clean(b.text)));
+    let ri = -1; if (bi < 0) { const rp = richParts(msg); ri = rp ? rp.items.findIndex(x => RE_STOPBTN.test(clean(x.text))) : -1; }
+    if (bi >= 0 || ri >= 0) setSetting(`stopbtn:${which}:${d.id}`, JSON.stringify({ msgId: msg.id, idx: bi >= 0 ? bi : ri, rich: bi < 0, at: Date.now() }));
+  } catch {}
+}
+async function stopSearch(d, to, reply) {
+  for (const w of to) {
+    let b = null; try { b = JSON.parse(getSetting(`stopbtn:${w}:${d.id}`) || 'null'); } catch {}
+    if (b && Date.now() - b.at < 24 * 3600e3) {
+      try { await (b.rich ? mirrorClickRich(d, b.msgId, b.idx, w) : mirrorClick(d, b.msgId, b.idx, w)); setSetting(`stopbtn:${w}:${d.id}`, ''); continue; } catch (e) { console.log('stopbtn', w, e.message); }
+    }
+    await sendTo(d, 'עצור', [w], reply);
+  }
+}
 async function forward(d, s, ev, which = 'drive') {
+  rememberStop(d, which, ev.msg);
   dumpRich(ev.msg);
   const tkey = which + ':' + ev.msg.id;
   const prev = s.lastText.get(tkey);
@@ -337,7 +355,7 @@ export async function handlePrivate(d, text, quotedWaId, reply) {
   if (/^(עצור|הפסק)$/.test(t) && !quotedWhich) {
     const to = s.lastSearch && Date.now() - s.lastSearch.at < 6 * 3600e3 ? s.lastSearch.to : (which === 'both' ? ['drive', 'rider'] : [which]);
     setSearch(d.id, null);
-    return sendTo(d, t, to, reply);
+    return stopSearch(d, to, reply);
   }
 
   // "פ ..." (חיפוש / פנוי) — שואלים בכפתורים לאן לשלוח
@@ -605,7 +623,7 @@ export async function stopOne(d, sr) {
   setSetting('search_last:' + d.id, JSON.stringify(sr));
   const reply = t => sendWa(d.wa_phone, t);
   try {
-    await sendTo(d, 'עצור', sr.to, reply);
+    await stopSearch(d, sr.to, reply);
     const where = sr.to.length > 1 ? 'בדרייבוט ובריידר' : (sr.to[0] === 'rider' ? 'בריידר' : 'בדרייבוט');
     const opts = [
       { id: 'sr|cont', title: '🔄 המשך חיפוש', desc: sr.text },
@@ -633,4 +651,13 @@ export async function probeStop(d) {
   await log('drive', 'עצור', () => mirrorSend(d, 'עצור', 'drive'));
   await log('rider', 'עצור', () => mirrorSend(d, 'עצור', 'rider'));
   s.seq = null;
+}
+
+export async function probeAutoStop(d) {
+  const log = [];
+  const reply = async t => { log.push(t); };
+  await stopOne(d, { text: 'פ בב', to: ['drive'], at: Date.now() - 4 * 3600e3 });
+  for (const k of ['sr_new', 'sr_menu', 'sr_cont']) { await handleQuick(d, k, reply).catch(e => log.push('ERR ' + e.message)); console.log('PROBEA', k, JSON.stringify(log.splice(0))); await new Promise(r => setTimeout(r, 6000)); }
+  await stopSearch(d, ['drive'], reply); setSearch(d.id, null);
+  console.log('PROBEA stop', JSON.stringify(log));
 }
