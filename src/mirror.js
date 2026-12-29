@@ -207,6 +207,9 @@ async function stopSearch(d, to, reply) {
     await sendTo(d, 'עצור', [w], reply);
   }
 }
+// עריכות: הדרייבוט מעדכן את הודעת הפרסום כל כמה שניות (מונים, זמן). לא שולחים הודעה על כל עריכה:
+// מתעלמים משינוי של מספרים בלבד, מחכים שההודעה תירגע, ולכל היותר 3 עדכונים להודעה.
+const EDIT_QUIET_MS = 20e3, EDIT_MAX = 3;
 async function forward(d, s, ev, which = 'drive') {
   rememberStop(d, which, ev.msg);
   dumpRich(ev.msg);
@@ -214,12 +217,23 @@ async function forward(d, s, ev, which = 'drive') {
   const prev = s.lastText.get(tkey);
   const txt = clean(ev.text);
   const btnSig = buttonsOfMsg(ev.msg).map(b => b.text).join('|');
-  const sig = txt + '#' + btnSig;
-  if (prev === sig) return; // עריכה בלי שינוי אמיתי
+  const sig = txt.replace(/[\d.,:]+/g, '#') + '#' + btnSig;
+  if (prev === sig) return; // עריכה בלי שינוי אמיתי (רק מספרים / זמן)
   s.lastText.set(tkey, sig);
   if (s.lastText.size > 300) s.lastText.delete(s.lastText.keys().next().value);
+  if (prev === undefined) return sendNow(d, s, ev, which, false);
+  s.edits = s.edits || new Map();
+  const e = s.edits.get(tkey) || { n: 0 };
+  if (e.n >= EDIT_MAX) return;
+  e.ev = ev;
+  clearTimeout(e.timer);
+  e.timer = setTimeout(() => { e.n++; sendNow(d, s, e.ev, which, true).catch(err => console.log('edit fwd', err.message)); }, EDIT_QUIET_MS);
+  s.edits.set(tkey, e);
+  if (s.edits.size > 200) s.edits.delete(s.edits.keys().next().value);
+}
+async function sendNow(d, s, ev, which, isEdit) {
   const { text, n, list, menuTitle } = format(ev, which);
-  const waId = await sendWa(d.wa_phone, (prev ? '✏️ ' : '') + text, list, menuTitle);
+  const waId = await sendWa(d.wa_phone, (isEdit ? '✏️ *עדכון* · ' : '') + text, list, menuTitle);
   if (waId) { s.byWa.set(waId, which); if (s.byWa.size > 300) s.byWa.delete(s.byWa.keys().next().value); }
   if (n) s.lastMenu = { msgId: ev.msg.id, n, list };
   if (waId && n) { s.listByWa = s.listByWa || new Map(); s.listByWa.set(waId, list); if (s.listByWa.size > 300) s.listByWa.delete(s.listByWa.keys().next().value); }

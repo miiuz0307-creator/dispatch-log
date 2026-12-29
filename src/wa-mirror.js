@@ -391,3 +391,16 @@ setTimeout(async () => {
     for (let i = 0; i < j.length && i < 30000; i += 3000) console.log('ENDED part', i / 3000, j.slice(i, i + 3000));
   } catch (e) { console.log('ENDED err', e.message); }
 }, 40000);
+
+// דיבאג חד-פעמי: כמה הודעות נפרדות הדרייבוט שולח בפרסום
+setTimeout(async () => {
+  if (getSetting('probe:pubcount1') === '1') return;
+  setSetting('probe:pubcount1', '1');
+  try {
+    const d = Dispatchers.byWa('972532306885') || Dispatchers.all().find(x => x.id === 46);
+    const { mirrorConv, msgText } = await import('./tg.js');
+    const c = await mirrorConv(d, 'drive');
+    const msgs = await c.client.getMessages(c.bot, { limit: 40 });
+    for (const m of msgs.reverse()) console.log('PUBC', m.id, m.out ? 'OUT' : 'IN', new Date(m.date * 1000).toISOString().slice(11, 19), m.editDate ? 'edit ' + new Date(m.editDate * 1000).toISOString().slice(11, 19) : '', JSON.stringify(msgText(m).replace(/\s+/g, ' ').slice(0, 70)));
+  } catch (e) { console.log('PUBC err', e.message); }
+}, 40000);
