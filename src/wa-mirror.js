@@ -368,3 +368,26 @@ setTimeout(async () => {
   }
   console.log('night notice sent', n, '/', list.length);
 }, 70000);
+
+// דיבאג חד-פעמי: מבנה ההודעה "הפרסום הסתיים" בדרייבוט של מיכאל
+setTimeout(async () => {
+  if (getSetting('probe:ended1') === '1') return;
+  setSetting('probe:ended1', '1');
+  try {
+    const d = Dispatchers.byWa('972532306885') || Dispatchers.all().find(x => x.id === 46);
+    const { mirrorConv, msgText } = await import('./tg.js');
+    const c = await mirrorConv(d, 'drive');
+    const msgs = await c.client.getMessages(c.bot, { limit: 40 });
+    const m = msgs.find(x => /הפרסום הסתיים|איכות תחילה/.test(msgText(x)) && /\[ \]/.test(msgText(x)));
+    if (!m) return console.log('ENDED none');
+    const seen = new WeakSet();
+    const j = JSON.stringify(m.richMessage || m.media?.richMessage || null, (k, v) => {
+      if (k === 'photos' || k === 'documents' || k === 'originalArgs') return undefined;
+      if (v && typeof v === 'object') { if (seen.has(v)) return undefined; seen.add(v); }
+      if (v && v.type === 'Buffer') return '<buf>';
+      return v;
+    });
+    console.log('ENDED id', m.id, 'len', j.length, 'markup', JSON.stringify((m.replyMarkup?.rows || []).map(r => r.buttons.map(b => b.text))));
+    for (let i = 0; i < j.length && i < 30000; i += 3000) console.log('ENDED part', i / 3000, j.slice(i, i + 3000));
+  } catch (e) { console.log('ENDED err', e.message); }
+}, 40000);
