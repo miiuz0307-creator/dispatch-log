@@ -245,7 +245,7 @@ async function sendInteractive(sock, jid, text, btns, menuTitle) {
     messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
     interactiveMessage: proto.Message.InteractiveMessage.create({
       body: proto.Message.InteractiveMessage.Body.create({ text }),
-      footer: proto.Message.InteractiveMessage.Footer.create({ text: '🤖 דרייבוט' }),
+      footer: proto.Message.InteractiveMessage.Footer.create({ text: getSetting('mirror_brand') || 'בוטיקס | הבוט שלך' }),
       nativeFlowMessage: proto.Message.InteractiveMessage.NativeFlowMessage.create({ buttons: nf, messageParamsJson: '' }),
     }),
   } } };
