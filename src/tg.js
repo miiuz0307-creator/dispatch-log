@@ -307,6 +307,14 @@ const convOf = (d, which) => which === 'rider' ? getRiderConv(d) : getConv(d);
 async function getConv(d) {
   let c = clients.get(d.id);
   if (c && c.client.connected) return c;
+  if (c) {
+    // החיבור נפל — מחברים מחדש את אותו לקוח (לא פותחים לקוח שני על אותו סשן — זה גורם לטלגרם לנתק את שניהם)
+    if (!c.reconnecting) c.reconnecting = Promise.race([c.client.connect(), new Promise((_, rej) => setTimeout(() => rej(new Error('reconnect timeout')), 20000))]).finally(() => { c.reconnecting = null; });
+    try { await c.reconnecting; if (c.client.connected) return c; } catch (e) { console.log('tg reconnect', d.id, e.message); }
+    clients.delete(d.id); riderConvs.delete(d.id);
+    try { await c.client.disconnect(); } catch {}
+    try { await c.client.destroy?.(); } catch {}
+  }
   if (!d.tg_session) throw new Error('הטלגרם של הסדרן לא מחובר');
   const client = makeClient(d.tg_session);
   await client.connect();

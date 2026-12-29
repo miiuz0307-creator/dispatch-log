@@ -226,7 +226,14 @@ async function runRideBody(rideId, ride) {
         }
       }
     }
-    const dead = /USER_DEACTIVATED|deleted by the user|AUTH_KEY_UNREGISTERED|SESSION_REVOKED|AUTH_KEY_DUPLICATED|SESSION_EXPIRED/i.test(raw + ' ' + (e.message || ''));
+    // החיבור לטלגרם נפל באמצע — מתחברים מחדש ומנסים עוד פעם אחת, בלי להטריד את הסדרן
+    if (/disconnected|Not connected|connection closed|reconnect timeout|TIMEOUT/i.test(raw) && d && !ride._retriedConn) {
+      L('החיבור לטלגרם נפל — מתחבר מחדש ומנסה שוב');
+      await new Promise(r => setTimeout(r, 3000));
+      Rides.update(rideId, { status: 'queued', error: null });
+      return runRideBody(rideId, { ...Rides.byId(rideId), _retried: ride._retried, _retriedConn: true });
+    }
+    const dead = /USER_DEACTIVATED|deleted by the user|AUTH_KEY_UNREGISTERED|SESSION_REVOKED|SESSION_EXPIRED/i.test(raw + ' ' + (e.message || ''));
     if (dead && d) {
       // החיבור לטלגרם כבר לא תקף (החשבון נמחק / הסשן נותק מהטלפון) — מנקים ושולחים קישור להתחבר מחדש
       e.message = 'החיבור לטלגרם שלך כבר לא תקף (החשבון נמחק או שהחיבור נותק מהטלפון). שלחתי לך בפרטי קישור להתחבר מחדש';
