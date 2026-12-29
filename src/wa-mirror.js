@@ -5,7 +5,7 @@ import pino from 'pino';
 import path from 'node:path';
 import fs from 'node:fs';
 import { DATA_DIR, Dispatchers, getSetting, setSetting, waIntl } from './db.js';
-import { handlePrivate, handleButton, handleAsk, handleQuick, handleRole, setMirrorSender, startMirror, connectText, parseChoiceId } from './mirror.js';
+import { handlePrivate, handleButton, handleAsk, handleQuick, handleRole, handleAct, setMirrorSender, startMirror, connectText, parseChoiceId } from './mirror.js';
 
 const AUTH_DIR = path.join(DATA_DIR, 'wa2-auth');
 export const wa2 = { sock: null, status: 'disconnected', qr: null, pairingCode: null, me: null };
@@ -120,7 +120,7 @@ export async function startWa2() {
             const dd = phone ? Dispatchers.byWa(phone) : null;
             const reply = async t => { const r = await sock.sendMessage(jid, { text: t }); if (r?.key?.id) sent.set(r.key.id, r.message); };
             console.log('mirror button', phone, JSON.stringify(choice));
-            if (dd && dd.active) { if (choice.ask) await handleAsk(dd, choice.ask, reply); else if (choice.quick) await handleQuick(dd, choice.quick, reply); else if (choice.role) await handleRole(dd, choice.role, reply); else await handleButton(dd, choice.msgId, choice.idx, reply, choice.cmd, choice.rich, choice.which); }
+            if (dd && dd.active) { if (choice.ask) await handleAsk(dd, choice.ask, reply); else if (choice.act) await handleAct(dd, choice.act, reply); else if (choice.quick) await handleQuick(dd, choice.quick, reply); else if (choice.role) await handleRole(dd, choice.role, reply); else await handleButton(dd, choice.msgId, choice.idx, reply, choice.cmd, choice.rich, choice.which); }
             continue;
           }
           const text = textOf(m).trim();

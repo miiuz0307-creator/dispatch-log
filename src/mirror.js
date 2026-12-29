@@ -40,6 +40,8 @@ export function parseChoiceId(raw) {
   let id = String(raw || '');
   let which = 'drive';
   if (id.startsWith('R:')) { which = 'rider'; id = id.slice(2); }
+  const mact = id.match(/^act\|(\w+)\|(\d+)$/);
+  if (mact) return { act: { which: mact[1], key: mact[2] } };
   const ms = id.match(/^sr\|(cont|menu|new)$/);
   if (ms) return { quick: 'sr_' + ms[1] };
   const mq = id.match(/^q\|(\w+)$/);
@@ -250,8 +252,7 @@ function liveUpdate(d, s, ev, which, live) {
       const raw = clean(live.ev.text);
       const body = (live.prefix || '') + liveText(text, raw);
       if (body !== live.text) { live.text = body; await sendWa(d.wa_phone, body, [], null, { edit: live.textId }); }
-      const bsig = (list || []).map(x => x.title).join('|');
-      if (n && bsig !== live.btnSig) { live.btnSig = bsig; await sendButtons(d, s, which, live.ev, list, menuTitle, live.textId); }
+      if (n) actTrack(s, which, live.actKey, live.ev.msg.id);
       reactFor(d, live.anchor, raw);
     } catch (e) { console.log('live edit', e.message); }
   }, wait);
@@ -309,7 +310,8 @@ async function rideCtx(d, s, ev, raw, which) {
 }
 async function reactFor(d, a, raw) {
   if (!a?.user?.key) return;
-  const emoji = /בוטלה/.test(raw) ? '❌' : /נשלח לנהג/.test(raw) ? '✅' : /הפרסום הסתיים|החיפוש הסתיים|הפרסום נעצר|חיפוש הנהג .*הסתיים/.test(raw) ? '🟠' : /מחפש עבורך|מפורסם|בפרסום|תגבור/.test(raw) ? '🔎' : null;
+  const asked = Number((raw.match(/(\d+)\s*נהגים ביקשו/) || [])[1] || 0);
+  const emoji = /בוטלה/.test(raw) ? '❌' : /נשלח לנהג/.test(raw) ? '✅' : asked > 0 ? '🙋' : /הפרסום נעצר|החיפוש הושהה|עצירת הפרסום בוצעה/.test(raw) ? '⏸️' : /מחפש עבורך|מפורסם|בפרסום|תגבור|ממשיך כעת|הפרסום הסתיים|חיפוש הנהג/.test(raw) ? '🔎' : null;
   if (emoji && emoji !== a.emoji) { a.emoji = emoji; await sendWa(d.wa_phone, '', [], null, { react: { key: a.user.key, emoji } }); }
 }
 async function sendNow(d, s, ev, which, isEdit, tkey) {
@@ -329,7 +331,13 @@ async function sendNow(d, s, ev, which, isEdit, tkey) {
       ctx.remember(textId);
       const live = { textId, at: Date.now(), text: body, prefix: ctx.prefix, anchor: r, btnSig: (list || []).map(x => x.title).join('|') };
       s.live.set(tkey, live); if (s.live.size > 100) s.live.delete(s.live.keys().next().value);
-      if (n) await sendButtons(d, s, which, ev, list, menuTitle, textId);
+      // כפתור פעולות אחד לכל נסיעה — בלחיצה מוצגות הפעולות העדכניות של הנסיעה
+      const actKey = String(r ? r.at : ev.msg.id);
+      live.actKey = actKey;
+      if (n) {
+        const fresh = actTrack(s, which, actKey, ev.msg.id);
+        if (fresh) await sendWa(d.wa_phone, '⚙️ *פעולות לנסיעה*\nלחץ כדי לראות את הפעולות העדכניות (עצירת פרסום, סגירה, ביטול…)', [{ id: `act|${which}|${actKey}`, title: '⚙️ פעולות לנסיעה', desc: '' }], null, { quoteId: textId });
+      }
       await reactFor(d, r, raw);
       return;
     }
@@ -457,6 +465,7 @@ export async function handlePrivate(d, text, quotedWaId, reply, incoming) {
     const ch = parseChoiceId(it.id);
     if (ch?.ask) return handleAsk(d, ch.ask, reply);
     if (ch?.quick) return handleQuick(d, ch.quick, reply);
+    if (ch?.act) return handleAct(d, ch.act, reply);
     if (ch?.role) return handleRole(d, ch.role, reply);
     if (ch) return handleButton(d, ch.msgId, ch.idx, reply, ch.cmd || (ch.msgId == null ? it.cmd : null), ch.rich, ch.which);
   }
@@ -798,4 +807,31 @@ export async function probeAutoStop(d) {
   for (const k of ['sr_new', 'sr_menu', 'sr_cont']) { await handleQuick(d, k, reply).catch(e => log.push('ERR ' + e.message)); console.log('PROBEA', k, JSON.stringify(log.splice(0))); await new Promise(r => setTimeout(r, 6000)); }
   await stopSearch(d, ['drive'], reply); setSearch(d.id, null);
   console.log('PROBEA stop', JSON.stringify(log));
+}
+
+// ---------- כפתור "פעולות לנסיעה" ----------
+function actTrack(s, which, key, tgId) {
+  s.acts = s.acts || new Map();
+  const k = which + '|' + key;
+  const fresh = !s.acts.has(k);
+  s.acts.set(k, { which, tgId, at: Date.now() });
+  if (s.acts.size > 100) s.acts.delete(s.acts.keys().next().value);
+  return fresh;
+}
+export async function handleAct(d, act, reply) {
+  const s = st(d.id);
+  touch(d);
+  const t = s.acts?.get(act.which + '|' + act.key);
+  if (!t) return reply('⌛ הפעולות לנסיעה הזו כבר לא זמינות — כתוב *תפריט*');
+  try {
+    const c = await mirrorConv(d, t.which);
+    const [m] = await c.client.getMessages(c.bot, { ids: [t.tgId] });
+    if (!m) return reply('❌ הנסיעה לא נמצאה בדרייבוט');
+    const { n, list, menuTitle } = format({ msg: m, text: msgText(m) }, t.which);
+    if (!n) return reply('ℹ️ אין כרגע פעולות לנסיעה הזו');
+    const title = rideTitleOf(clean(msgText(m)));
+    const waId = await sendWa(d.wa_phone, `⚙️ *פעולות לנסיעה*${title ? `\n🚖 ${title}` : ''}`, list, menuTitle || 'פעולות');
+    if (waId) { s.byWa.set(waId, t.which); s.listByWa = s.listByWa || new Map(); s.listByWa.set(waId, list); }
+    s.lastMenu = { msgId: m.id, n, list };
+  } catch (e) { await reply('❌ ' + (e.errorMessage || e.message)); }
 }
