@@ -463,9 +463,11 @@ export async function mirrorSend(d, text, which) {
 
 // כפתור שפותח אפליקציה בתוך טלגרם (תשלום וכו') — מבקשים מטלגרם קישור חתום שנפתח גם בדפדפן רגיל
 async function webViewUrl(c, btn, msg) {
-  const cn = btn?.className || btn?.type?.className || '';
+  const cn = [btn?.className, btn?.type?.className].filter(Boolean).join(' ');
   const url = btn?.url || btn?.type?.url;
-  if (!/WebView|WebApp/i.test(cn) || !url) return null;
+  console.log('webview check', cn, url ? String(url).slice(0, 60) : '-');
+  if (!url || (!/WebView|WebApp/i.test(cn) && !/[?&]startapp=|t\.me\/.+\/.+|tgWebApp/i.test(url) && !/^https?:/i.test(url))) return null;
+  if (!/WebView|WebApp/i.test(cn)) return null; // כפתור קישור רגיל
   try {
     if (/Simple/i.test(cn)) {
       const r = await c.client.invoke(new Api.messages.RequestSimpleWebView({ bot: c.bot, url, platform: 'android', fromSwitchWebview: false }));
@@ -483,7 +485,7 @@ export async function mirrorClick(d, msgId, idx, which) {
   if (!msg) throw new Error('ההודעה כבר לא קיימת בדרייבוט');
   const btn = buttonsOf(msg)[idx];
   if (!btn) throw new Error('אין כפתור כזה');
-  console.log('mirror click', which || 'drive', btn.className, JSON.stringify(btn.text).slice(0, 40));
+  console.log('mirror click', which || 'drive', btn.className, btn.type?.className, JSON.stringify(btn.text).slice(0, 40));
   const wv = await webViewUrl(c, btn, msg);
   if (wv) return { url: wv, web: true };
   if (/Buy/.test(btn.className || '')) return { alert: 'זה כפתור תשלום של טלגרם — אפשר לשלם רק מתוך אפליקציית טלגרם' };
