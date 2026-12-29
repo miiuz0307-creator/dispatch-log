@@ -404,13 +404,13 @@ setTimeout(async () => {
 
 // דיבאג חד-פעמי: כמה הודעות נפרדות הדרייבוט שולח בפרסום
 setTimeout(async () => {
-  if (getSetting('probe:pubcount2') === '1') return;
-  setSetting('probe:pubcount2', '1');
+  if (getSetting('probe:pubcount3') === '1') return;
+  setSetting('probe:pubcount3', '1');
   try {
     const d = Dispatchers.byWa('972532306885') || Dispatchers.all().find(x => x.id === 46);
     const { mirrorConv, msgText } = await import('./tg.js');
     const c = await mirrorConv(d, 'drive');
-    const msgs = await c.client.getMessages(c.bot, { limit: 8 });
-    for (const m of msgs.reverse()) console.log('PUBC', m.id, m.out ? 'OUT' : 'IN', new Date(m.date * 1000).toISOString().slice(11, 19), m.editDate ? 'edit ' + new Date(m.editDate * 1000).toISOString().slice(11, 19) : '', JSON.stringify(msgText(m).replace(/\s+/g, ' ').slice(0, 400)));
+    const msgs = await c.client.getMessages(c.bot, { limit: 14 });
+    for (const m of msgs.reverse()) console.log('PUBC', m.id, 'reply=' + (m.replyTo?.replyToMsgId || '-'), m.out ? 'OUT' : 'IN', new Date(m.date * 1000).toISOString().slice(11, 19), m.editDate ? 'edit ' + new Date(m.editDate * 1000).toISOString().slice(11, 19) : '', JSON.stringify(msgText(m).replace(/\s+/g, ' ').slice(0, 60)));
   } catch (e) { console.log('PUBC err', e.message); }
 }, 40000);
