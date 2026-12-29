@@ -282,6 +282,7 @@ setMirrorSender(async (phone, text, btns = [], menuTitle, opt = {}) => {
   if (!wa2.sock || wa2.status !== 'open') return null;
   const sock = wa2.sock;
   const jid = `${phone}@s.whatsapp.net`;
+  console.log('wa out', phone, opt.edit ? 'EDIT' : opt.react ? 'REACT ' + opt.react.emoji : 'NEW', btns.length, JSON.stringify(String(text).replace(/\s+/g, ' ').slice(0, 60)));
   // ציטוט: הודעה של הסדרן ({key, message}) או הודעה שלנו (quoteId)
   let quoted = opt.quote || null;
   if (!quoted && opt.quoteId && sent.has(opt.quoteId)) quoted = { key: { remoteJid: jid, fromMe: true, id: opt.quoteId }, message: sent.get(opt.quoteId) };
