@@ -17,7 +17,8 @@ export const mirrorOn = id => getSetting('mirror:' + id) === '1';
 // הריידר — פועל כברירת מחדל לכל מי שהמראה פועלת אצלו
 export const riderOn = id => getSetting('rider_off:' + id) !== '1';
 // לאיזה בוט נשלח טקסט חופשי שהסדרן כותב
-const targetOf = id => getSetting('mirror_target:' + id) === 'rider' ? 'rider' : 'drive';
+// ברירת מחדל: לשני הבוטים (כמו "פ בב" — פנוי בשניהם)
+const targetOf = id => { const t = getSetting('mirror_target:' + id); return t === 'rider' || t === 'drive' ? t : (riderOn(id) ? 'both' : 'drive'); };
 const LABEL = { drive: '🤖 *דרייבוט*', rider: '🚕 *ריידר*' };
 const NAME = { drive: 'דרייבוט', rider: 'ריידר' };
 const pre = which => which === 'rider' ? 'R:' : '';
@@ -58,7 +59,7 @@ export async function inviteAll() {
   for (const d of list) {
     setSetting('mirror:' + d.id, '1');
     st(d.id).seq = null;
-    const id = await sendWa(d.wa_phone, `שלום ${d.name} 👋\n✅ *הדרייבוט והריידר שלך עכשיו גם בוואטסאפ*\nהודעות משניהם מגיעות לכאן. מה שתכתוב עובר לדרייבוט; למעבר לריידר כתוב *ריידר*.\nלכיבוי: *עצור*`);
+    const id = await sendWa(d.wa_phone, `שלום ${d.name} 👋\n✅ *הדרייבוט והריידר שלך עכשיו גם בוואטסאפ*\nהודעות משניהם מגיעות לכאן, ומה שתכתוב עובר לשניהם. רק לאחד: *דרייבוט* / *ריידר*.\nלכיבוי: *עצור*`);
     if (id) n++;
     await new Promise(r => setTimeout(r, 4000 + Math.random() * 3000));
   }
@@ -145,7 +146,8 @@ export async function handleButton(d, msgId, idx, reply, cmd, rich, which = 'dri
     return;
   }
   st(d.id).lastActive = Date.now();
-  if (which === 'drive' && busyDispatchers.has(d.id)) return reply('⏳ רגע — המערכת מתעדת עכשיו נסיעה שלך מהקבוצה. נסה שוב בעוד חצי דקה');
+  const busy = busyDispatchers.has(d.id);
+  if (which === 'drive' && busy) return reply('⏳ רגע — המערכת מתעדת עכשיו נסיעה שלך מהקבוצה. נסה שוב בעוד חצי דקה');
   try {
     const r = rich ? await mirrorClickRich(d, msgId, idx, which) : await mirrorClick(d, msgId, idx, which);
     if (r?.alert) await reply('💬 ' + r.alert);
@@ -247,11 +249,18 @@ export async function handlePrivate(d, text, quotedWaId, reply) {
     setSetting('mirror_target:' + d.id, 'rider');
     riderFail.delete(d.id);
     try { await pollOne(d, 'rider'); } catch (e) { return reply('❌ לא הצלחתי להתחבר לריידר שלך בטלגרם: ' + (e.errorMessage || e.message)); }
-    return reply('🚕 *עברת לריידר*\nמה שתכתוב עכשיו עובר לריידר. הודעות משני הבוטים ממשיכות להגיע לכאן.\nלחזרה לדרייבוט כתוב *דרייבוט*');
+    return reply('🚕 *עכשיו רק לריידר*\nמה שתכתוב עובר רק לריידר.\nלשני הבוטים כתוב *שניהם*, רק לדרייבוט כתוב *דרייבוט*');
   }
-  if (/^(דרייבוט)$/i.test(t) && mirrorOn(d.id) && targetOf(d.id) === 'rider') {
+  if (/^(שניהם|שתיהם|שני הבוטים|הכל)$/.test(t)) {
+    setSetting('mirror:' + d.id, '1');
+    setSetting('rider_off:' + d.id, '0');
+    setSetting('mirror_target:' + d.id, 'both');
+    riderFail.delete(d.id);
+    return reply('🤖🚕 *עכשיו לשני הבוטים*\nמה שתכתוב (למשל *פ בב*) עובר גם לדרייבוט וגם לריידר.\nרק לאחד מהם: *דרייבוט* / *ריידר*');
+  }
+  if (/^(דרייבוט)$/i.test(t) && mirrorOn(d.id) && targetOf(d.id) !== 'drive') {
     setSetting('mirror_target:' + d.id, 'drive');
-    return reply('🤖 *עברת לדרייבוט*\nמה שתכתוב עכשיו עובר לדרייבוט. לריידר כתוב *ריידר*');
+    return reply('🤖 *עכשיו רק לדרייבוט*\nמה שתכתוב עובר רק לדרייבוט.\nלשני הבוטים כתוב *שניהם*, רק לריידר כתוב *ריידר*');
   }
   if (!mirrorOn(d.id) || /^(דרייבוט|התחל|start)$/i.test(t)) {
     const first = !mirrorOn(d.id);
@@ -259,8 +268,8 @@ export async function handlePrivate(d, text, quotedWaId, reply) {
     s.seq = null;
     try { await pollOne(d); } catch {}
     if (first || /^(דרייבוט|התחל|start)$/i.test(t)) {
-      setSetting('mirror_target:' + d.id, 'drive');
-      await reply('✅ *הבוטים שלך מחוברים לוואטסאפ*\nהודעות מהדרייבוט 🤖 ומהריידר 🚕 יגיעו לכאן.\nמה שתכתוב עובר לדרייבוט. למעבר לריידר כתוב *ריידר*, ולחזרה *דרייבוט*.\nלכיבוי: *עצור*');
+      setSetting('mirror_target:' + d.id, 'both');
+      await reply('✅ *הבוטים שלך מחוברים לוואטסאפ*\nהודעות מהדרייבוט 🤖 ומהריידר 🚕 יגיעו לכאן.\nמה שתכתוב עובר לשניהם. רק לאחד: *דרייבוט* / *ריידר*, ולחזרה לשניהם: *שניהם*.\nלכיבוי: *עצור*');
       if (/^(דרייבוט|התחל|start)$/i.test(t)) return;
     }
   }
@@ -277,5 +286,9 @@ export async function handlePrivate(d, text, quotedWaId, reply) {
     if (ch) return handleButton(d, ch.msgId, ch.idx, reply, ch.cmd || (ch.msgId == null ? it.cmd : null), ch.rich, ch.which);
   }
   // אחרת — הטקסט עובר כמו שהוא לדרייבוט
-  try { await mirrorSend(d, t, which); } catch (e) { await reply(`❌ לא נשלח ל${NAME[which]}: ` + (e.errorMessage || e.message)); }
+  const to = which === 'both' ? ['drive', 'rider'] : [which];
+  for (const w of to) {
+    if (w === 'drive' && busy) { await reply('⏳ לדרייבוט לא נשלח — המערכת מתעדת עכשיו נסיעה שלך מהקבוצה. נסה שוב בעוד חצי דקה'); continue; }
+    try { await mirrorSend(d, t, w); } catch (e) { await reply(`❌ לא נשלח ל${NAME[w]}: ` + (e.errorMessage || e.message)); }
+  }
 }
