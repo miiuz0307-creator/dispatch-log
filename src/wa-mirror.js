@@ -5,7 +5,7 @@ import pino from 'pino';
 import path from 'node:path';
 import fs from 'node:fs';
 import { DATA_DIR, Dispatchers, getSetting, setSetting, waIntl } from './db.js';
-import { handlePrivate, handleButton, setMirrorSender, startMirror, connectText } from './mirror.js';
+import { handlePrivate, handleButton, setMirrorSender, startMirror, connectText, parseChoiceId } from './mirror.js';
 
 const AUTH_DIR = path.join(DATA_DIR, 'wa2-auth');
 export const wa2 = { sock: null, status: 'disconnected', qr: null, pairingCode: null, me: null };
@@ -107,7 +107,7 @@ export async function startWa2() {
             const dd = phone ? Dispatchers.byWa(phone) : null;
             const reply = async t => { const r = await sock.sendMessage(jid, { text: t }); if (r?.key?.id) sent.set(r.key.id, r.message); };
             console.log('mirror button', phone, JSON.stringify(choice));
-            if (dd && dd.active) await handleButton(dd, choice.msgId, choice.idx, reply, choice.cmd, choice.rich);
+            if (dd && dd.active) await handleButton(dd, choice.msgId, choice.idx, reply, choice.cmd, choice.rich, choice.which);
             continue;
           }
           const text = textOf(m).trim();
@@ -201,12 +201,7 @@ function buttonChoice(m) {
     || m.message?.listResponseMessage?.singleSelectReply?.selectedRowId;
   let id = legacy;
   if (r?.paramsJson) { try { id = JSON.parse(r.paramsJson).id; } catch {} }
-  const mc = String(id || '').match(/^c\|([א-ת]{1,4})$/);
-  if (mc) return { cmd: mc[1] };
-  const mr = String(id || '').match(/^r\|(\d+)\|(\d+)$/);
-  if (mr) return { msgId: Number(mr[1]), idx: Number(mr[2]), rich: true };
-  const mm = String(id || '').match(/^b\|(\d+)\|(\d+)$/);
-  return mm ? { msgId: Number(mm[1]), idx: Number(mm[2]) } : null;
+  return parseChoiceId(id);
 }
 
 function pollChoice(sock, m) {
@@ -223,11 +218,7 @@ function pollChoice(sock, m) {
       const idx = p.options.findIndex(o => sel.includes(crypto.createHash('sha256').update(o).digest('hex')));
       if (idx >= 0) {
         const b = p.btns?.[idx];
-        if (b?.cmd && String(b.id).startsWith('c|')) return { cmd: b.cmd };
-        const mr = String(b?.id || '').match(/^r\|(\d+)\|(\d+)$/);
-        if (mr) return { msgId: Number(mr[1]), idx: Number(mr[2]), rich: true };
-        const mb = String(b?.id || '').match(/^b\|(\d+)\|(\d+)$/);
-        return mb ? { msgId: Number(mb[1]), idx: Number(mb[2]) } : { msgId: p.msgId, idx };
+        return parseChoiceId(b?.id) || { msgId: p.msgId, idx, which: b?.which };
       }
       if (!sel.length) return null; // הצבעה בוטלה
     } catch {}

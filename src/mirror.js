@@ -14,6 +14,27 @@ const st = id => {
 };
 
 export const mirrorOn = id => getSetting('mirror:' + id) === '1';
+// הריידר — פועל כברירת מחדל לכל מי שהמראה פועלת אצלו
+export const riderOn = id => getSetting('rider_off:' + id) !== '1';
+// לאיזה בוט נשלח טקסט חופשי שהסדרן כותב
+const targetOf = id => getSetting('mirror_target:' + id) === 'rider' ? 'rider' : 'drive';
+const LABEL = { drive: '🤖 *דרייבוט*', rider: '🚕 *ריידר*' };
+const NAME = { drive: 'דרייבוט', rider: 'ריידר' };
+const pre = which => which === 'rider' ? 'R:' : '';
+
+// מזהה כפתור מוואטסאפ -> מה ללחוץ (R: בהתחלה = ריידר)
+export function parseChoiceId(raw) {
+  let id = String(raw || '');
+  let which = 'drive';
+  if (id.startsWith('R:')) { which = 'rider'; id = id.slice(2); }
+  const mc = id.match(/^c\|([א-ת]{1,4})$/);
+  if (mc) return { cmd: mc[1], which };
+  const mr = id.match(/^r\|(\d+)\|(\d+)$/);
+  if (mr) return { msgId: Number(mr[1]), idx: Number(mr[2]), rich: true, which };
+  const mb = id.match(/^b\|(\d+)\|(\d+)$/);
+  if (mb) return { msgId: Number(mb[1]), idx: Number(mb[2]), which };
+  return null;
+}
 
 const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/$/, '');
 export const connectText = d => `שלום ${d.name} 👋\nכדי לקבל את הדרייבוט שלך כאן בוואטסאפ, צריך לחבר פעם אחת את הטלגרם שלך:\n${PUBLIC_URL}/c/${d.token}\n\nחשוב: להתחבר עם החשבון שבו אתה עובד בדרייבוט, ולהקליד את הקוד רק בדף — לא לשלוח אותו לאף אחד.`;
@@ -37,7 +58,7 @@ export async function inviteAll() {
   for (const d of list) {
     setSetting('mirror:' + d.id, '1');
     st(d.id).seq = null;
-    const id = await sendWa(d.wa_phone, `שלום ${d.name} 👋\n✅ *הדרייבוט שלך עכשיו גם בוואטסאפ*\nכל מה שתכתוב כאן עובר לדרייבוט שלך בטלגרם, והתשובות שלו מגיעות לכאן.\nכפתורים — השב במספר. לכיבוי: *עצור*`);
+    const id = await sendWa(d.wa_phone, `שלום ${d.name} 👋\n✅ *הדרייבוט והריידר שלך עכשיו גם בוואטסאפ*\nהודעות משניהם מגיעות לכאן. מה שתכתוב עובר לדרייבוט; למעבר לריידר כתוב *ריידר*.\nלכיבוי: *עצור*`);
     if (id) n++;
     await new Promise(r => setTimeout(r, 4000 + Math.random() * 3000));
   }
@@ -46,21 +67,22 @@ export async function inviteAll() {
 
 const clean = t => String(t || '').replace(/[\u200e\u200f]/g, '').replace(/\n{3,}/g, '\n\n').trim();
 
-function format(ev) {
+function format(ev, which = 'drive') {
+  const P = pre(which);
   const btns = buttonsOfMsg(ev.msg);
   const mode = getSetting('mirror_ui') || 'buttons';
   // הודעה עשירה עם כפתורים בתוכה — משתמשים במבנה האמיתי שלה
   let rp = null;
   try { rp = richParts(ev.msg); } catch (e) { console.log('richParts', e.message); }
   if (rp) {
-    const list = rp.items.map((it, i) => ({ id: `r|${ev.msg.id}|${i}`, title: clean(it.text).replace(/\s*\|\s*/, ' ').trim() || String(i + 1), desc: clean(it.desc), msgId: ev.msg.id,
+    const list = rp.items.map((it, i) => ({ which, id: `${P}r|${ev.msg.id}|${i}`, title: clean(it.text).replace(/\s*\|\s*/, ' ').trim() || String(i + 1), desc: clean(it.desc), msgId: ev.msg.id,
       cmd: (it.text.match(/\|\s*([א-ת]{1,4})\s*[•·]/) || [])[1] }));
     btns.forEach((b, i) => {
       const t = clean(b.text);
       if (list.some(x => x.title.replace(/\s/g, '') === t.replace(/\s*\|\s*/, ' ').trim().replace(/\s/g, ''))) return;
-      list.push({ id: `b|${ev.msg.id}|${i}`, title: t.replace(/\s*\|\s*/, ' ').trim(), desc: '', msgId: ev.msg.id });
+      list.push({ which, id: `${P}b|${ev.msg.id}|${i}`, title: t.replace(/\s*\|\s*/, ' ').trim(), desc: '', msgId: ev.msg.id });
     });
-    let out = `🤖 *דרייבוט*\n${rp.header.map(clean).join('\n\n').trim() || '(הודעה)'}`;
+    let out = `${LABEL[which]}\n${rp.header.map(clean).join('\n\n').trim() || '(הודעה)'}`;
     list.menuTitle = rp.title;
     if (list.length && mode !== 'buttons') {
       out += '\n━━━━━━━━━━\n' + list.map((b, i) => `*${i + 1}* ${b.title}${b.desc ? `\n     _${b.desc}_` : ''}`).join('\n');
@@ -99,15 +121,15 @@ function format(ev) {
     const t = clean(b.text);
     const m = t.match(RE_CMD);
     const it = m && items.find(x => x.cmd === m[2]);
-    return { id: `b|${ev.msg.id}|${i}`, title: m ? `${m[1]} ${m[2]} • ${m[3]}`.trim() : (t || String(i + 1)), desc: it?.desc || '', cmd: m?.[2], msgId: ev.msg.id };
+    return { which, id: `${P}b|${ev.msg.id}|${i}`, title: m ? `${m[1]} ${m[2]} • ${m[3]}`.trim() : (t || String(i + 1)), desc: it?.desc || '', cmd: m?.[2], msgId: ev.msg.id };
   });
   for (const it of items) {
     if (!it.cmd) continue; // פריט בלי פקודה (הגדרות סדרן) — אין מה לשלוח
     if (list.some(x => x.cmd === it.cmd)) continue;
-    list.push({ id: `c|${it.cmd}`, title: `${it.emoji} ${it.cmd} • ${it.label}`.trim(), desc: it.desc, cmd: it.cmd, msgId: ev.msg.id });
+    list.push({ which, id: `${P}c|${it.cmd}`, title: `${it.emoji} ${it.cmd} • ${it.label}`.trim(), desc: it.desc, cmd: it.cmd, msgId: ev.msg.id });
   }
 
-  let out = `🤖 *דרייבוט*\n${headText || '(הודעה)'}`;
+  let out = `${LABEL[which]}\n${headText || '(הודעה)'}`;
   if (list.length && mode !== 'buttons') {
     out += '\n━━━━━━━━━━\n' + list.map((b, i) => `*${i + 1}* ${b.title}${b.desc ? `\n     _${b.desc}_` : ''}`).join('\n');
     if (mode === 'numbers') out += '\n\n↩️ השב במספר כדי ללחוץ';
@@ -116,12 +138,16 @@ function format(ev) {
 }
 
 // לחיצה על כפתור / בחירה בסקר בוואטסאפ
-export async function handleButton(d, msgId, idx, reply, cmd, rich) {
-  if (cmd) return handlePrivate(d, cmd, null, reply); // פקודת טקסט (נ, נק, ס...) — נשלחת לדרייבוט
+export async function handleButton(d, msgId, idx, reply, cmd, rich, which = 'drive') {
+  if (cmd) { // פקודת טקסט (נ, נק, ס...) — נשלחת לבוט שממנו הגיע הכפתור
+    st(d.id).lastActive = Date.now();
+    try { await mirrorSend(d, cmd, which); } catch (e) { await reply('❌ ' + e.message); }
+    return;
+  }
   st(d.id).lastActive = Date.now();
-  if (busyDispatchers.has(d.id)) return reply('⏳ רגע — המערכת מתעדת עכשיו נסיעה שלך מהקבוצה. נסה שוב בעוד חצי דקה');
+  if (which === 'drive' && busyDispatchers.has(d.id)) return reply('⏳ רגע — המערכת מתעדת עכשיו נסיעה שלך מהקבוצה. נסה שוב בעוד חצי דקה');
   try {
-    const r = rich ? await mirrorClickRich(d, msgId, idx) : await mirrorClick(d, msgId, idx);
+    const r = rich ? await mirrorClickRich(d, msgId, idx, which) : await mirrorClick(d, msgId, idx, which);
     if (r?.alert) await reply('💬 ' + r.alert);
     if (r?.url) await reply('🔗 ' + r.url);
   } catch (e) { await reply('❌ ' + e.message); }
@@ -141,30 +167,47 @@ function dumpRich(msg) {
   console.log('RICH', j.slice(0, 3500));
 }
 
-async function forward(d, s, ev) {
+async function forward(d, s, ev, which = 'drive') {
   dumpRich(ev.msg);
-  const prev = s.lastText.get(ev.msg.id);
+  const tkey = which + ':' + ev.msg.id;
+  const prev = s.lastText.get(tkey);
   const txt = clean(ev.text);
   const btnSig = buttonsOfMsg(ev.msg).map(b => b.text).join('|');
   const sig = txt + '#' + btnSig;
   if (prev === sig) return; // עריכה בלי שינוי אמיתי
-  s.lastText.set(ev.msg.id, sig);
+  s.lastText.set(tkey, sig);
   if (s.lastText.size > 300) s.lastText.delete(s.lastText.keys().next().value);
-  const { text, n, list, menuTitle } = format(ev);
+  const { text, n, list, menuTitle } = format(ev, which);
   const waId = await sendWa(d.wa_phone, (prev ? '✏️ ' : '') + text, list, menuTitle);
-  if (waId) { s.byWa.set(waId, ev.msg.id); if (s.byWa.size > 300) s.byWa.delete(s.byWa.keys().next().value); }
+  if (waId) { s.byWa.set(waId, which); if (s.byWa.size > 300) s.byWa.delete(s.byWa.keys().next().value); }
   if (n) s.lastMenu = { msgId: ev.msg.id, n, list };
   if (waId && n) { s.listByWa = s.listByWa || new Map(); s.listByWa.set(waId, list); if (s.listByWa.size > 300) s.listByWa.delete(s.listByWa.keys().next().value); }
 }
 
-async function pollOne(d) {
+async function pollOne(d, which = 'drive') {
   const s = st(d.id);
-  const c = await mirrorConv(d);
+  s.seqs = s.seqs || {};
+  if (s.seq === null) { s.seqs = {}; s.seq = 0; } // איפוס (הפעלה מחדש) — לא שולחים הודעות ישנות
+  const c = await mirrorConv(d, which);
   await c.poll();
-  if (s.seq === null || busyDispatchers.has(d.id)) { s.seq = c.seq; return; } // בזמן תיעוד אוטומטי — לא מעבירים
-  const evs = c.events.filter(e => e.seq > s.seq);
-  s.seq = c.seq;
-  for (const ev of evs) await forward(d, s, ev);
+  if (s.seqs[which] == null || (which === 'drive' && busyDispatchers.has(d.id))) { s.seqs[which] = c.seq; return; } // בזמן תיעוד אוטומטי — לא מעבירים
+  const evs = c.events.filter(e => e.seq > s.seqs[which]);
+  s.seqs[which] = c.seq;
+  for (const ev of evs) await forward(d, s, ev, which);
+}
+
+// ריידר שלא נגיש לסדרן — לא מנסים שוב כל 3 שניות
+const riderFail = new Map();
+async function pollRider(d) {
+  if (!riderOn(d.id)) return;
+  const f = riderFail.get(d.id);
+  if (f && Date.now() < f.until) return;
+  try { await pollOne(d, 'rider'); riderFail.delete(d.id); }
+  catch (e) {
+    const n = (f?.n || 0) + 1;
+    riderFail.set(d.id, { n, until: Date.now() + Math.min(30 * 60e3, 60e3 * 2 ** n) });
+    if (n <= 2) console.log('rider poll', d.id, e.errorMessage || e.message);
+  }
 }
 
 let running = false;
@@ -180,6 +223,7 @@ export function startMirror() {
         const fast = Date.now() - s.lastActive < 10 * 60 * 1000;
         if (!fast && (s.tick = (s.tick || 0) + 1) % 5 !== 0) continue;
         try { await pollOne(d); } catch (e) { if (!/disconnected/i.test(e.message)) console.log('mirror poll', d.id, e.message); }
+        await pollRider(d);
       }
     } finally { running = false; }
   }, 3000);
@@ -196,29 +240,42 @@ export async function handlePrivate(d, text, quotedWaId, reply) {
     return reply('⏸️ הדרייבוט בוואטסאפ כבוי. לחזרה כתוב *דרייבוט*');
   }
   if (!d.tg_session) return reply(connectText(d));
+  // מעבר בין הבוטים: "ריידר" / "דרייבוט"
+  if (/^(ריידר|rider)$/i.test(t)) {
+    setSetting('mirror:' + d.id, '1');
+    setSetting('rider_off:' + d.id, '0');
+    setSetting('mirror_target:' + d.id, 'rider');
+    riderFail.delete(d.id);
+    try { await pollOne(d, 'rider'); } catch (e) { return reply('❌ לא הצלחתי להתחבר לריידר שלך בטלגרם: ' + (e.errorMessage || e.message)); }
+    return reply('🚕 *עברת לריידר*\nמה שתכתוב עכשיו עובר לריידר. הודעות משני הבוטים ממשיכות להגיע לכאן.\nלחזרה לדרייבוט כתוב *דרייבוט*');
+  }
+  if (/^(דרייבוט)$/i.test(t) && mirrorOn(d.id) && targetOf(d.id) === 'rider') {
+    setSetting('mirror_target:' + d.id, 'drive');
+    return reply('🤖 *עברת לדרייבוט*\nמה שתכתוב עכשיו עובר לדרייבוט. לריידר כתוב *ריידר*');
+  }
   if (!mirrorOn(d.id) || /^(דרייבוט|התחל|start)$/i.test(t)) {
     const first = !mirrorOn(d.id);
     setSetting('mirror:' + d.id, '1');
     s.seq = null;
     try { await pollOne(d); } catch {}
     if (first || /^(דרייבוט|התחל|start)$/i.test(t)) {
-      await reply('✅ *הדרייבוט שלך מחובר לוואטסאפ*\nכל מה שתכתוב כאן עובר לדרייבוט, והתשובות שלו יגיעו לכאן.\nכפתורים — השב במספר. לכיבוי: *עצור*');
+      setSetting('mirror_target:' + d.id, 'drive');
+      await reply('✅ *הבוטים שלך מחוברים לוואטסאפ*\nהודעות מהדרייבוט 🤖 ומהריידר 🚕 יגיעו לכאן.\nמה שתכתוב עובר לדרייבוט. למעבר לריידר כתוב *ריידר*, ולחזרה *דרייבוט*.\nלכיבוי: *עצור*');
       if (/^(דרייבוט|התחל|start)$/i.test(t)) return;
     }
   }
-  if (busyDispatchers.has(d.id)) return reply('⏳ רגע — המערכת מתעדת עכשיו נסיעה שלך מהקבוצה. נסה שוב בעוד חצי דקה');
+  // לאיזה בוט: אם השבת על הודעה — לבוט שלה; אחרת לבוט הפעיל
+  const which = (quotedWaId && s.byWa.get(quotedWaId)) || targetOf(d.id);
+  if (which === 'drive' && busyDispatchers.has(d.id)) return reply('⏳ רגע — המערכת מתעדת עכשיו נסיעה שלך מהקבוצה. נסה שוב בעוד חצי דקה');
 
   // מספר = לחיצה על כפתור (של ההודעה שעליה השבת, או של התפריט האחרון)
   const num = t.match(/^(\d{1,2})$/);
   const list = (quotedWaId && s.listByWa?.get(quotedWaId)) || s.lastMenu?.list || [];
   if (num && Number(num[1]) >= 1 && Number(num[1]) <= list.length) {
     const it = list[Number(num[1]) - 1];
-    const mb = String(it.id).match(/^b\|(\d+)\|(\d+)$/);
-    if (mb) return handleButton(d, Number(mb[1]), Number(mb[2]), reply);
-    const mr = String(it.id).match(/^r\|(\d+)\|(\d+)$/);
-    if (mr) return handleButton(d, Number(mr[1]), Number(mr[2]), reply, null, true);
-    if (it.cmd) { try { await mirrorSend(d, it.cmd); } catch (e) { await reply('❌ ' + e.message); } return; }
+    const ch = parseChoiceId(it.id);
+    if (ch) return handleButton(d, ch.msgId, ch.idx, reply, ch.cmd || (ch.msgId == null ? it.cmd : null), ch.rich, ch.which);
   }
   // אחרת — הטקסט עובר כמו שהוא לדרייבוט
-  try { await mirrorSend(d, t); } catch (e) { await reply('❌ לא נשלח לדרייבוט: ' + (e.errorMessage || e.message)); }
+  try { await mirrorSend(d, t, which); } catch (e) { await reply(`❌ לא נשלח ל${NAME[which]}: ` + (e.errorMessage || e.message)); }
 }

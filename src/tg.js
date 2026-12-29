@@ -237,9 +237,11 @@ export async function detectDrivebot(client, exclude = []) {
 
 // ---------- לקוחות פעילים ----------
 const clients = new Map(); // dispatcherId -> { client, bot, events: [], seq }
+const riderConvs = new Map(); // dispatcherId -> שיחה עם הריידר (על אותו חיבור טלגרם)
 
 export function dropClient(id) {
   const c = clients.get(id);
+  riderConvs.delete(id);
   if (c) { clients.delete(id); c.client.disconnect().catch(() => {}); }
 }
 
@@ -257,20 +259,8 @@ export async function logout(id) {
   Dispatchers.update(id, { tg_session: null, tg_name: null, tg_bot: null });
 }
 
-async function getConv(d) {
-  let c = clients.get(d.id);
-  if (c && c.client.connected) return c;
-  if (!d.tg_session) throw new Error('הטלגרם של הסדרן לא מחובר');
-  const client = makeClient(d.tg_session);
-  await client.connect();
-  if (!(await client.isUserAuthorized())) {
-    Dispatchers.update(d.id, { tg_session: null, tg_name: null });
-    throw new Error('החיבור לטלגרם של הסדרן נותק — צריך להתחבר מחדש');
-  }
-  let botName = d.tg_bot || await detectDrivebot(client, JSON.parse(getSetting('bad_bots:' + d.id) || '[]'));
-  if (botName && botName !== d.tg_bot) { Dispatchers.update(d.id, { tg_bot: botName }); d.tg_bot = botName; }
-  const bot = await client.getEntity(botName || BOT_USERNAME);
-  c = { client, bot, events: [], seq: 0, seen: new Set() };
+function makeConv(client, bot) {
+  const c = { client, bot, events: [], seq: 0, seen: new Set() };
   // עדכונים בזמן אמת לא תמיד מגיעים — לכן קוראים את הצ'אט ישירות (polling)
   c.poll = async () => {
     const msgs = await client.getMessages(bot, { limit: 8 });
@@ -286,6 +276,48 @@ async function getConv(d) {
     }
     c.primed = true;
   };
+  return c;
+}
+
+// הריידר של הסדרן — בוט שני, מאותו חשבון טלגרם
+const RIDER_DEFAULT = process.env.RIDER_USERNAME || 'riderbot_il_bot';
+async function getRiderConv(d) {
+  const base = await getConv(d);
+  let c = riderConvs.get(d.id);
+  if (c && c.client === base.client && base.client.connected) return c;
+  let name = getSetting('rider_bot:' + d.id);
+  if (!name) {
+    try {
+      const dialogs = await base.client.getDialogs({ limit: 400 });
+      const bots = dialogs.filter(x => x.entity?.bot).map(x => x.entity.username || '');
+      name = bots.find(u => u.toLowerCase() === RIDER_DEFAULT.toLowerCase())
+        || bots.find(u => /rider/i.test(u) && !/publish|update|news/i.test(u)) || RIDER_DEFAULT;
+    } catch { name = RIDER_DEFAULT; }
+    setSetting('rider_bot:' + d.id, name);
+    console.log('rider bot', d.id, '@' + name);
+  }
+  const bot = await base.client.getEntity(name);
+  c = makeConv(base.client, bot);
+  await c.poll();
+  riderConvs.set(d.id, c);
+  return c;
+}
+const convOf = (d, which) => which === 'rider' ? getRiderConv(d) : getConv(d);
+
+async function getConv(d) {
+  let c = clients.get(d.id);
+  if (c && c.client.connected) return c;
+  if (!d.tg_session) throw new Error('הטלגרם של הסדרן לא מחובר');
+  const client = makeClient(d.tg_session);
+  await client.connect();
+  if (!(await client.isUserAuthorized())) {
+    Dispatchers.update(d.id, { tg_session: null, tg_name: null });
+    throw new Error('החיבור לטלגרם של הסדרן נותק — צריך להתחבר מחדש');
+  }
+  let botName = d.tg_bot || await detectDrivebot(client, JSON.parse(getSetting('bad_bots:' + d.id) || '[]'));
+  if (botName && botName !== d.tg_bot) { Dispatchers.update(d.id, { tg_bot: botName }); d.tg_bot = botName; }
+  const bot = await client.getEntity(botName || BOT_USERNAME);
+  c = makeConv(client, bot);
   await c.poll();
   clients.set(d.id, c);
   return c;
@@ -421,17 +453,17 @@ export async function openConversation(d, log) {
 // ---------- "מראה": הדרייבוט של הסדרן בתוך וואטסאפ ----------
 export function buttonsOfMsg(msg) { return buttonsOf(msg); }
 
-export async function mirrorConv(d) { return getConv(d); }
+export async function mirrorConv(d, which) { return convOf(d, which); }
 
-export async function mirrorSend(d, text) {
-  const c = await getConv(d);
+export async function mirrorSend(d, text, which) {
+  const c = await convOf(d, which);
   try { await c.poll(); } catch {}
   await c.client.sendMessage(c.bot, { message: String(text) });
 }
 
 // לחיצה על כפתור מספר idx בהודעה msgId של הבוט
-export async function mirrorClick(d, msgId, idx) {
-  const c = await getConv(d);
+export async function mirrorClick(d, msgId, idx, which) {
+  const c = await convOf(d, which);
   const [msg] = await c.client.getMessages(c.bot, { ids: [msgId] });
   if (!msg) throw new Error('ההודעה כבר לא קיימת בדרייבוט');
   const btn = buttonsOf(msg)[idx];
@@ -504,8 +536,8 @@ export function richParts(msg) {
   return items.length ? { header, items, title } : null;
 }
 
-export async function mirrorClickRich(d, msgId, idx) {
-  const c = await getConv(d);
+export async function mirrorClickRich(d, msgId, idx, which) {
+  const c = await convOf(d, which);
   const [msg] = await c.client.getMessages(c.bot, { ids: [msgId] });
   const parts = richParts(msg);
   const it = parts?.items?.[idx];
