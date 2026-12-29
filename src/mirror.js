@@ -369,14 +369,14 @@ export async function handleAsk(d, ask, reply) {
 // ---------- תפריט מהיר: "דרייבוט" ----------
 const QUICK = {
   driver: [
-    { key: 'menu', title: '📋 תפריט', send: '/start' },
+    { key: 'menu', title: '📋 תפריט', send: 'תפריט' },
     { key: 'close', title: '💳 סגירת חשבון', send: 'סגירת חשבון' },
     { key: 'charge', title: '➕ הוספת חיוב', send: 'הוספת חיוב' },
   ],
   dispatcher: [
     { key: 'ride', title: '📣 פרסום נסיעה', send: 'נ' },
     { key: 'close', title: '💳 סגירת חשבון', send: 'סגירת חשבון' },
-    { key: 'menu', title: '📋 תפריט', send: '/start' },
+    { key: 'menu', title: '📋 תפריט', send: 'תפריט' },
   ],
 };
 const roleOf = id => getSetting('role:' + id);
