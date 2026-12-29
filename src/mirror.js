@@ -248,11 +248,11 @@ function liveUpdate(d, s, ev, which, live) {
     try {
       const { text, n, list, menuTitle } = format(live.ev, which);
       const raw = clean(live.ev.text);
-      const body = liveText(text, raw);
+      const body = (live.prefix || '') + liveText(text, raw);
       if (body !== live.text) { live.text = body; await sendWa(d.wa_phone, body, [], null, { edit: live.textId }); }
       const bsig = (list || []).map(x => x.title).join('|');
       if (n && bsig !== live.btnSig) { live.btnSig = bsig; await sendButtons(d, s, which, live.ev, list, menuTitle, live.textId); }
-      reactFor(d, s, raw);
+      reactFor(d, live.anchor, raw);
     } catch (e) { console.log('live edit', e.message); }
   }, wait);
 }
@@ -275,17 +275,42 @@ async function sendButtons(d, s, which, ev, list, menuTitle, quoteId) {
   }
   s.lastMenu = { msgId: ev.msg.id, n: list.length, list };
 }
-function rideCtx(s, raw, which) {
-  const r = s.ride && Date.now() - s.ride.at < 3 * 3600e3 ? s.ride : null;
+// מיפוי טלגרם ↔ וואטסאפ: כל הודעה של הבוט מצטטת את הנסיעה שלה (לפי "תשובה" בטלגרם, או לפי שם הנסיעה / מספר)
+function tmap(s) { if (!s.tg2wa) { s.tg2wa = new Map(); s.anchor = new Map(); } return { wa: s.tg2wa, anchor: s.anchor }; }
+const trim = m => { if (m.size > 600) m.delete(m.keys().next().value); };
+const rideTitleOf = raw => raw.replace(/^[^\p{L}\d]+/u, '').split('\n')[0].replace(/[+\d-]{7,}/g, '').trim().split(/\s+/).slice(0, 3).join(' ');
+async function rideCtx(d, s, ev, raw, which) {
+  const { wa, anchor } = tmap(s);
+  const k = id => which + ':' + id;
   const ids = [...raw.matchAll(/נסיעה\s*(?:מספר\s*)?(\d{6,})/g)].map(x => x[1]);
-  const related = !!(r && which === r.which && ((r.title && raw.includes(r.title)) || ids.some(x => r.ids.has(x)) || (!r.first && Date.now() - r.at < 90e3)));
-  if (related) ids.forEach(x => r.ids.add(x));
-  return { r: related ? r : null };
+  const rides = (s.rides || []).filter(x => x.which === which && Date.now() - x.at < 6 * 3600e3);
+  const byText = t => rides.slice().reverse().find(x => (x.title && t.includes(x.title)) || ids.some(i => x.ids.has(i)));
+  const rt = ev.msg.replyTo?.replyToMsgId;
+  let a = null, quoteId = null, prefix = '';
+  if (rt) {
+    a = anchor.get(k(rt)) || null;
+    quoteId = wa.get(k(rt)) || null;
+    if (!a && !quoteId) {
+      // תשובה להודעה ישנה שלא עברה לוואטסאפ — מוצאים את הנסיעה לפי הטקסט שלה
+      try {
+        const c = await mirrorConv(d, which);
+        const [orig] = await c.client.getMessages(c.bot, { ids: [rt] });
+        const ot = clean(msgText(orig));
+        a = byText(ot) || null;
+        const title = rideTitleOf(ot.replace(/^נ\s+/, ''));
+        if (title && !(a && a.first)) prefix = `🔗 *לנסיעה:* ${title}\n`;
+      } catch {}
+    }
+  }
+  if (!a && !quoteId) a = byText(raw) || null;
+  if (a) ids.forEach(i => a.ids.add(i));
+  const opt = quoteId ? { quoteId } : a ? (a.first ? { quoteId: a.first } : { quote: a.user }) : {};
+  return { a, opt, prefix, remember: waId => { if (!waId) return; wa.set(k(ev.msg.id), waId); trim(wa); if (a) { anchor.set(k(ev.msg.id), a); trim(anchor); if (!a.first) a.first = waId; } } };
 }
-async function reactFor(d, s, raw) {
-  const r = s.ride; if (!r?.user?.key) return;
+async function reactFor(d, a, raw) {
+  if (!a?.user?.key) return;
   const emoji = /בוטלה/.test(raw) ? '❌' : /נשלח לנהג/.test(raw) ? '✅' : /הפרסום הסתיים|החיפוש הסתיים|הפרסום נעצר|חיפוש הנהג .*הסתיים/.test(raw) ? '🟠' : /מחפש עבורך|מפורסם|בפרסום|תגבור/.test(raw) ? '🔎' : null;
-  if (emoji && emoji !== r.emoji) { r.emoji = emoji; await sendWa(d.wa_phone, '', [], null, { react: { key: r.user.key, emoji } }); }
+  if (emoji && emoji !== a.emoji) { a.emoji = emoji; await sendWa(d.wa_phone, '', [], null, { react: { key: a.user.key, emoji } }); }
 }
 async function sendNow(d, s, ev, which, isEdit, tkey) {
   const { text, n, list, menuTitle } = format(ev, which);
@@ -293,24 +318,25 @@ async function sendNow(d, s, ev, which, isEdit, tkey) {
   const raw = clean(ev.text);
   if (/שלח לי כעת את הטקסט/.test(raw)) s.expectRide = Date.now();
   // שרשור: הודעות של אותה נסיעה מצטטות את הנסיעה (כמו בדרייבוט המקורי בוואטסאפ)
-  const { r } = rideCtx(s, raw, which);
-  const opt = r ? (r.first ? { quoteId: r.first } : { quote: r.user }) : {};
+  const ctx = await rideCtx(d, s, ev, raw, which);
+  const r = ctx.a, opt = ctx.opt;
   // הודעה חיה (פרסום): טקסט נפרד שאפשר לערוך + הודעת כפתורים
   if (!isEdit && tkey && RE_LIVE.test(raw)) {
-    const body = liveText(text, raw);
+    const body = ctx.prefix + liveText(text, raw);
     const textId = await sendWa(d.wa_phone, body, [], null, opt);
     if (textId) {
       s.byWa.set(textId, which);
-      const live = { textId, at: Date.now(), text: body, btnSig: (list || []).map(x => x.title).join('|') };
+      ctx.remember(textId);
+      const live = { textId, at: Date.now(), text: body, prefix: ctx.prefix, anchor: r, btnSig: (list || []).map(x => x.title).join('|') };
       s.live.set(tkey, live); if (s.live.size > 100) s.live.delete(s.live.keys().next().value);
-      if (r && !r.first) r.first = textId;
       if (n) await sendButtons(d, s, which, ev, list, menuTitle, textId);
-      if (r) await reactFor(d, s, raw);
+      await reactFor(d, r, raw);
       return;
     }
   }
-  const waId = await sendWa(d.wa_phone, (isEdit && !r ? '✏️ *עדכון* · ' : '') + liveText(text, raw).replace(/^/, '') + (text.includes('\n━━━━━━━━━━\n*1*') ? '\n━━━━━━━━━━\n*1*' + text.split('\n━━━━━━━━━━\n*1*')[1] : ''), list, menuTitle, opt);
-  if (r) { if (!r.first && waId) r.first = waId; await reactFor(d, s, raw); }
+  const waId = await sendWa(d.wa_phone, (isEdit && !r && !opt.quoteId ? '✏️ *עדכון* · ' : '') + ctx.prefix + liveText(text, raw).replace(/^/, '') + (text.includes('\n━━━━━━━━━━\n*1*') ? '\n━━━━━━━━━━\n*1*' + text.split('\n━━━━━━━━━━\n*1*')[1] : ''), list, menuTitle, opt);
+  ctx.remember(waId);
+  await reactFor(d, r, raw);
   if (waId) { s.byWa.set(waId, which); if (s.byWa.size > 300) s.byWa.delete(s.byWa.keys().next().value); }
   if (n) s.lastMenu = { msgId: ev.msg.id, n, list };
   if (waId && n) { s.listByWa = s.listByWa || new Map(); s.listByWa.set(waId, list); if (s.listByWa.size > 300) s.listByWa.delete(s.listByWa.keys().next().value); }
@@ -479,7 +505,10 @@ export async function handlePrivate(d, text, quotedWaId, reply, incoming) {
   // עוגן לנסיעה: "נ <טקסט>" או טקסט הנסיעה אחרי שהבוט ביקש אותו
   if (incoming && (/^נ\s+\S/.test(t) || (s.expectRide && Date.now() - s.expectRide < 10 * 60e3 && !/^[נ\d]{1,2}$/.test(t)))) {
     const first = t.replace(/^נ\s+/, '').split('\n')[0].replace(/[+\d-]{7,}/g, '').trim();
-    s.ride = { user: incoming, at: Date.now(), first: null, ids: new Set(), title: first.split(/\s+/).slice(0, 3).join(' '), which: which === 'rider' ? 'rider' : 'drive' };
+    const anchor = { user: incoming, at: Date.now(), first: null, ids: new Set(), title: first.split(/\s+/).slice(0, 3).join(' '), which: which === 'rider' ? 'rider' : 'drive' };
+    s.rides = (s.rides || []).filter(x => Date.now() - x.at < 6 * 3600e3).slice(-30);
+    s.rides.push(anchor);
+    s.pendingAnchor = anchor;
     s.expectRide = null;
   }
   if (/^פ(\s|$)/.test(t)) setSearch(d.id, { text: t, to: which === 'both' ? ['drive', 'rider'] : [which], at: Date.now() });
@@ -491,7 +520,11 @@ async function sendTo(d, t, to, reply) {
   for (const w of to) {
     if (w === 'rider' && !riderOn(d.id)) continue;
     if (w === 'drive' && busy) { await reply('⏳ לדרייבוט לא נשלח — המערכת מתעדת עכשיו נסיעה שלך מהקבוצה. נסה שוב בעוד חצי דקה'); continue; }
-    try { await mirrorSend(d, t, w); } catch (e) { await reply(`❌ לא נשלח ל${NAME[w]}: ` + (e.errorMessage || e.message)); }
+    try {
+      const out = await mirrorSend(d, t, w);
+      const a = st(d.id).pendingAnchor;
+      if (a && out?.id && a.which === w) { tmap(st(d.id)).anchor.set(w + ':' + out.id, a); st(d.id).pendingAnchor = null; }
+    } catch (e) { await reply(`❌ לא נשלח ל${NAME[w]}: ` + (e.errorMessage || e.message)); }
   }
 }
 

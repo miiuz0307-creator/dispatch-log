@@ -458,7 +458,7 @@ export async function mirrorConv(d, which) { return convOf(d, which); }
 export async function mirrorSend(d, text, which) {
   const c = await convOf(d, which);
   try { await c.poll(); } catch {}
-  await c.client.sendMessage(c.bot, { message: String(text) });
+  return await c.client.sendMessage(c.bot, { message: String(text) });
 }
 
 // כפתור שפותח אפליקציה בתוך טלגרם (תשלום וכו') — מבקשים מטלגרם קישור חתום שנפתח גם בדפדפן רגיל
