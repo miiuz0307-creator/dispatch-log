@@ -53,19 +53,20 @@ function format(ev) {
   let rp = null;
   try { rp = richParts(ev.msg); } catch (e) { console.log('richParts', e.message); }
   if (rp) {
-    const list = rp.items.map((it, i) => ({ id: `r|${ev.msg.id}|${i}`, title: it.text.replace(/\s*\|\s*/, ' ').trim() || String(i + 1), desc: it.desc, msgId: ev.msg.id,
+    const list = rp.items.map((it, i) => ({ id: `r|${ev.msg.id}|${i}`, title: clean(it.text).replace(/\s*\|\s*/, ' ').trim() || String(i + 1), desc: clean(it.desc), msgId: ev.msg.id,
       cmd: (it.text.match(/\|\s*([א-ת]{1,4})\s*[•·]/) || [])[1] }));
     btns.forEach((b, i) => {
       const t = clean(b.text);
       if (list.some(x => x.title.replace(/\s/g, '') === t.replace(/\s*\|\s*/, ' ').trim().replace(/\s/g, ''))) return;
       list.push({ id: `b|${ev.msg.id}|${i}`, title: t.replace(/\s*\|\s*/, ' ').trim(), desc: '', msgId: ev.msg.id });
     });
-    let out = `🤖 *דרייבוט*\n${rp.header.join('\n').trim() || '(הודעה)'}`;
+    let out = `🤖 *דרייבוט*\n${rp.header.map(clean).join('\n\n').trim() || '(הודעה)'}`;
+    list.menuTitle = rp.title;
     if (list.length && mode !== 'buttons') {
       out += '\n━━━━━━━━━━\n' + list.map((b, i) => `*${i + 1}* ${b.title}${b.desc ? `\n     _${b.desc}_` : ''}`).join('\n');
       if (mode === 'numbers') out += '\n\n↩️ השב במספר כדי ללחוץ';
     }
-    return { text: out, n: list.length, list };
+    return { text: out, n: list.length, list, menuTitle: clean(rp.title) };
   }
   const lines = clean(ev.text).split('\n');
   const RE_CMD = /^\s*(\S*)\s*\|\s*([א-ת]{1,4})\s*[•·]\s*(.+)$/;   // "📣 | נק • נסיעה קיימת"
@@ -149,8 +150,8 @@ async function forward(d, s, ev) {
   if (prev === sig) return; // עריכה בלי שינוי אמיתי
   s.lastText.set(ev.msg.id, sig);
   if (s.lastText.size > 300) s.lastText.delete(s.lastText.keys().next().value);
-  const { text, n, list } = format(ev);
-  const waId = await sendWa(d.wa_phone, (prev ? '✏️ ' : '') + text, list);
+  const { text, n, list, menuTitle } = format(ev);
+  const waId = await sendWa(d.wa_phone, (prev ? '✏️ ' : '') + text, list, menuTitle);
   if (waId) { s.byWa.set(waId, ev.msg.id); if (s.byWa.size > 300) s.byWa.delete(s.byWa.keys().next().value); }
   if (n) s.lastMenu = { msgId: ev.msg.id, n, list };
   if (waId && n) { s.listByWa = s.listByWa || new Map(); s.listByWa.set(waId, list); if (s.listByWa.size > 300) s.listByWa.delete(s.listByWa.keys().next().value); }

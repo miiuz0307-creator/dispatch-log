@@ -235,10 +235,10 @@ function pollChoice(sock, m) {
   return null;
 }
 
-async function sendInteractive(sock, jid, text, btns) {
+async function sendInteractive(sock, jid, text, btns, menuTitle) {
   const nf = btns.length <= 3
     ? btns.map(b => ({ name: 'quick_reply', buttonParamsJson: JSON.stringify({ display_text: b.title.slice(0, 20), id: b.id }) }))
-    : [{ name: 'single_select', buttonParamsJson: JSON.stringify({ title: '📋 כל הפעולות', sections: [
+    : [{ name: 'single_select', buttonParamsJson: JSON.stringify({ title: ('📋 ' + (menuTitle || 'כל הפעולות')).slice(0, 20), sections: [
         { title: 'תפריט', rows: btns.slice(0, 10).map(b => ({ header: '', title: b.title.slice(0, 24), description: (b.desc || (b.title.length > 24 ? b.title.slice(24) : '')).slice(0, 72), id: b.id })) },
       ] }) }];
   const content = { viewOnceMessage: { message: {
@@ -271,14 +271,14 @@ async function sendRaw(phone, text, btns, alwaysText) {
   } catch { return null; }
 }
 
-setMirrorSender(async (phone, text, btns = []) => {
+setMirrorSender(async (phone, text, btns = [], menuTitle) => {
   if (!wa2.sock || wa2.status !== 'open') return null;
   const sock = wa2.sock;
   const jid = `${phone}@s.whatsapp.net`;
   try {
     const mode = uiMode();
     if (btns.length && mode === 'buttons') {
-      try { return await sendInteractive(sock, jid, text, btns); }
+      try { return await sendInteractive(sock, jid, text, btns, menuTitle); }
       catch (e) { console.log('interactive failed, falling back', e.message); }
     }
     const r = await sock.sendMessage(jid, { text });

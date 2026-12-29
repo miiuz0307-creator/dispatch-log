@@ -463,50 +463,45 @@ function richToText(rt) {
   return '';
 }
 
-// מחזיר: header (שורות טקסט לפני הכפתורים) + items (כל כפתור עם התיאור שמתחתיו)
+// מחזיר: header (הטקסט של ההודעה בלי הכפתורים ובלי התיאורים שלהם), items (כל כפתור + התיאור שמתחתיו), title (כותרת תפריט הכפתורים)
 export function richParts(msg) {
   const rm = msg?.richMessage || msg?.media?.richMessage;
   if (!rm?.blocks) return null;
-  const seq = []; // {kind:'text'|'btn', ...}
-  const walkRich = (rt, line) => {
-    if (rt == null || typeof rt === 'string') return;
-    if (Array.isArray(rt)) return rt.forEach(x => walkRich(x, line));
-    if (rt.className === 'TextButton') {
-      seq.push({ kind: 'btn', text: richToText(rt.text).trim(), type: rt.type });
+  const seq = [];
+  let title = '';
+  const walk = (b, inDetails) => {
+    if (!b) return;
+    if (Array.isArray(b)) return b.forEach(x => walk(x, inDetails));
+    const cn = b.className || '';
+    if (cn === 'PageBlockButtonRow' || Array.isArray(b.buttons)) {
+      for (const btn of b.buttons || []) seq.push({ kind: 'btn', text: richToText(btn.text).trim(), type: btn.type });
       return;
     }
-    if (Array.isArray(rt.texts)) rt.texts.forEach(x => walkRich(x, line));
-    else if (rt.text && typeof rt.text === 'object') walkRich(rt.text, line);
-  };
-  const walkBlock = b => {
-    if (!b) return;
-    if (Array.isArray(b)) return b.forEach(walkBlock);
-    // טקסט של הבלוק (בלי כפתורים)
-    for (const k of ['text', 'title', 'caption']) {
-      if (b[k] && typeof b[k] === 'object') {
-        const t = richToText(b[k]).trim();
-        if (t) seq.push({ kind: 'text', text: t, details: b.className === 'PageBlockDetails' && k === 'title' });
-        walkRich(b[k]);
-      }
+    if (cn === 'PageBlockDetails') {
+      const t = richToText(b.title).trim();
+      if (t && !title) title = t;
+      walk(b.blocks, true);
+      return;
     }
-    for (const k of ['blocks', 'items', 'cells', 'rows']) if (Array.isArray(b[k])) b[k].forEach(walkBlock);
-    if (b.className && /ListItemText/.test(b.className) && b.text) { /* כבר טופל */ }
+    if (cn === 'PageBlockDivider') { seq.push({ kind: 'sep' }); return; }
+    if (b.text && typeof b.text === 'object') {
+      const t = richToText(b.text).trim();
+      if (t) seq.push({ kind: 'text', text: t, inDetails });
+    }
+    for (const k of ['blocks', 'items', 'cells', 'rows']) if (Array.isArray(b[k])) walk(b[k], inDetails);
   };
-  walkBlock(rm.blocks);
-  const items = [];
-  const header = [];
-  let seenBtn = false;
+  walk(rm.blocks, false);
+  const items = [], header = [];
   for (let i = 0; i < seq.length; i++) {
     const x = seq[i];
     if (x.kind === 'btn') {
-      seenBtn = true;
       const next = seq[i + 1];
-      const desc = next && next.kind === 'text' && !next.details ? next.text : '';
-      if (desc) i++;
+      let desc = '';
+      if (next && next.kind === 'text') { desc = next.text; i++; }
       items.push({ text: x.text, desc, type: x.type });
-    } else if (!seenBtn && !x.details) header.push(x.text);
+    } else if (x.kind === 'text') header.push(x.text);
   }
-  return items.length ? { header, items } : null;
+  return items.length ? { header, items, title } : null;
 }
 
 export async function mirrorClickRich(d, msgId, idx) {
