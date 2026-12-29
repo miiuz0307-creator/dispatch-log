@@ -258,7 +258,7 @@ export async function handlePrivate(d, text, quotedWaId, reply) {
     setSetting('mirror_target:' + d.id, 'rider');
     riderFail.delete(d.id);
     try { await pollOne(d, 'rider'); } catch (e) { return reply('❌ לא הצלחתי להתחבר לריידר שלך בטלגרם: ' + (e.errorMessage || e.message)); }
-    return reply('🚕 *עכשיו רק לריידר*\nמה שתכתוב עובר רק לריידר.\nלשני הבוטים כתוב *שניהם*, רק לדרייבוט כתוב *רק דרייבוט*');
+    return reply('🚕 *עכשיו רק לריידר*\nמה שתכתוב עובר רק לריידר.\nלשני הבוטים כתוב *שניהם*, רק לדרייבוט כתוב *דרייבוט*');
   }
   if (/^(שניהם|שתיהם|שני הבוטים|הכל)$/.test(t)) {
     setSetting('mirror:' + d.id, '1');
@@ -268,7 +268,11 @@ export async function handlePrivate(d, text, quotedWaId, reply) {
     return reply('🤖🚕 *עכשיו לשני הבוטים*\nמה שתכתוב (למשל *פ בב*) עובר גם לדרייבוט וגם לריידר.\nרק לאחד מהם: *רק דרייבוט* / *רק ריידר*');
   }
   // "דרייבוט" — תפריט מהיר בכפתורים (נהג / סדרן)
-  if (/^(דרייבוט|דרייבט|דריבוט|drivebot)$/i.test(tw) && mirrorOn(d.id)) return quickMenu(d, reply);
+  if (/^(דרייבוט|דרייבט|דריבוט|drivebot)$/i.test(tw) && mirrorOn(d.id)) {
+    // מעכשיו הכל הולך רק לדרייבוט — עד שכותבים "ריידר" או "שניהם"
+    setSetting('mirror_target:' + d.id, 'drive');
+    return quickMenu(d, reply);
+  }
   if (/^(רק דרייבוט)$/.test(t) && mirrorOn(d.id) && targetOf(d.id) !== 'drive') {
     setSetting('mirror_target:' + d.id, 'drive');
     return reply('🤖 *עכשיו רק לדרייבוט*\nמה שתכתוב עובר רק לדרייבוט.\nלשני הבוטים כתוב *שניהם*, רק לריידר כתוב *ריידר*');
@@ -281,7 +285,7 @@ export async function handlePrivate(d, text, quotedWaId, reply) {
     if (first || /^(דרייבוט|התחל|start)$/i.test(t)) {
       setSetting('mirror_target:' + d.id, 'both');
       await reply('✅ *הבוטים שלך מחוברים לוואטסאפ*\nהודעות מהדרייבוט 🤖 ומהריידר 🚕 יגיעו לכאן.\nמה שתכתוב עובר לשניהם. רק לאחד: *רק דרייבוט* / *רק ריידר*, ולחזרה לשניהם: *שניהם*.\nלכיבוי הבוט כאן: *כבה*');
-      if (/^דרייבוט$/.test(t)) return quickMenu(d, reply);
+      if (/^דרייבוט$/.test(t)) { setSetting('mirror_target:' + d.id, 'drive'); return quickMenu(d, reply); }
       if (/^(דרייבוט|התחל|start)$/i.test(t)) return;
     }
   }
@@ -402,7 +406,7 @@ async function quickMenu(d, reply) {
     ], 'מי אתה?');
   }
   const opts = QUICK[role].map(o => ({ id: 'q|' + o.key, title: o.title, desc: '' }));
-  return sendMenu(d, `🤖 *דרייבוט*\nמה תרצה לעשות?`, opts, 'פעולות מהירות');
+  return sendMenu(d, `🤖 *דרייבוט*\nמה תרצה לעשות?\n\n_מעכשיו מה שתכתוב הולך רק לדרייבוט. לריידר כתוב *ריידר*, לשניהם *שניהם*_`, opts, 'פעולות מהירות');
 }
 
 export async function handleRole(d, role, reply) {
