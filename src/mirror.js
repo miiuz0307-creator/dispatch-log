@@ -31,7 +31,7 @@ export const riderOn = id => getSetting('rider_off:' + id) !== '1';
 // לאיזה בוט נשלח טקסט חופשי שהסדרן כותב
 // ברירת מחדל: לשני הבוטים (כמו "פ בב" — פנוי בשניהם)
 const targetOf = id => { const t = getSetting('mirror_target:' + id); return t === 'rider' || t === 'drive' ? t : (riderOn(id) ? 'both' : 'drive'); };
-const LABEL = { drive: '🤖 *דרייבוט*', rider: '🚕 *ריידר*' };
+const LABEL = { drive: '', rider: '🚕 *ריידר*' }; // הדרייבוט הוא ברירת המחדל — בלי כותרת, כמו בדרייבוט המקורי בוואטסאפ
 const NAME = { drive: 'דרייבוט', rider: 'ריידר' };
 const pre = which => which === 'rider' ? 'R:' : '';
 
@@ -103,7 +103,7 @@ function format(ev, which = 'drive') {
       if (list.some(x => x.title.replace(/\s/g, '') === t.replace(/\s*\|\s*/, ' ').trim().replace(/\s/g, ''))) return;
       list.push({ which, id: `${P}b|${ev.msg.id}|${i}`, title: t.replace(/\s*\|\s*/, ' ').trim(), desc: '', msgId: ev.msg.id });
     });
-    let out = `${LABEL[which]}\n${rp.header.map(clean).join('\n\n').trim() || '(הודעה)'}`;
+    let out = `${LABEL[which] ? LABEL[which] + '\n' : ''}${rp.header.map(clean).join('\n\n').trim() || '(הודעה)'}`;
     list.menuTitle = rp.title;
     if (list.length && mode !== 'buttons') {
       out += '\n━━━━━━━━━━\n' + list.map((b, i) => `*${i + 1}* ${b.title}${b.desc ? `\n     _${b.desc}_` : ''}`).join('\n');
@@ -150,7 +150,7 @@ function format(ev, which = 'drive') {
     list.push({ which, id: `${P}c|${it.cmd}`, title: `${it.emoji} ${it.cmd} • ${it.label}`.trim(), desc: it.desc, cmd: it.cmd, msgId: ev.msg.id });
   }
 
-  let out = `${LABEL[which]}\n${headText || '(הודעה)'}`;
+  let out = `${LABEL[which] ? LABEL[which] + '\n' : ''}${headText || '(הודעה)'}`;
   if (list.length && mode !== 'buttons') {
     out += '\n━━━━━━━━━━\n' + list.map((b, i) => `*${i + 1}* ${b.title}${b.desc ? `\n     _${b.desc}_` : ''}`).join('\n');
     if (mode === 'numbers') out += '\n\n↩️ השב במספר כדי ללחוץ';
@@ -234,7 +234,20 @@ async function forward(d, s, ev, which = 'drive') {
 async function sendNow(d, s, ev, which, isEdit) {
   const { text, n, list, menuTitle } = format(ev, which);
   if (!n && /\(הודעה\)\s*$/.test(text) && text.split('\n').length <= 2) return; // הודעה ריקה (סטיקר / אנימציה) — לא שולחים
-  const waId = await sendWa(d.wa_phone, (isEdit ? '✏️ *עדכון* · ' : '') + text, list, menuTitle);
+  const raw = clean(ev.text);
+  if (/שלח לי כעת את הטקסט/.test(raw)) s.expectRide = Date.now();
+  // שרשור: הודעות של אותה נסיעה מצטטות את הנסיעה (כמו בדרייבוט המקורי בוואטסאפ)
+  const r = s.ride && Date.now() - s.ride.at < 3 * 3600e3 ? s.ride : null;
+  const ids = [...raw.matchAll(/נסיעה\s*(?:מספר\s*)?(\d{6,})/g)].map(x => x[1]);
+  const related = r && which === r.which && ((r.title && raw.includes(r.title)) || ids.some(x => r.ids.has(x)) || (!r.first && Date.now() - r.at < 90e3));
+  const opt = related ? (r.first ? { quoteId: r.first } : { quote: r.user }) : {};
+  const waId = await sendWa(d.wa_phone, (isEdit && !related ? '✏️ *עדכון* · ' : '') + text, list, menuTitle, opt);
+  if (related) {
+    if (!r.first && waId) r.first = waId;
+    ids.forEach(x => r.ids.add(x));
+    const emoji = /בוטלה/.test(raw) ? '❌' : /נשלח לנהג/.test(raw) ? '✅' : /הפרסום הסתיים|החיפוש הסתיים|הפרסום נעצר|חיפוש הנהג .*הסתיים/.test(raw) ? '🟠' : /מחפש עבורך|מפורסם|בפרסום/.test(raw) ? '🔎' : null;
+    if (emoji && emoji !== r.emoji && r.user?.key) { r.emoji = emoji; await sendWa(d.wa_phone, '', [], null, { react: { key: r.user.key, emoji } }); }
+  }
   if (waId) { s.byWa.set(waId, which); if (s.byWa.size > 300) s.byWa.delete(s.byWa.keys().next().value); }
   if (n) s.lastMenu = { msgId: ev.msg.id, n, list };
   if (waId && n) { s.listByWa = s.listByWa || new Map(); s.listByWa.set(waId, list); if (s.listByWa.size > 300) s.listByWa.delete(s.listByWa.keys().next().value); }
@@ -286,7 +299,7 @@ export function startMirror() {
 }
 
 // הודעה פרטית מסדרן לבוט בוואטסאפ
-export async function handlePrivate(d, text, quotedWaId, reply) {
+export async function handlePrivate(d, text, quotedWaId, reply, incoming) {
   const s = st(d.id);
   touch(d);
   const t = text.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim();
@@ -392,6 +405,12 @@ export async function handlePrivate(d, text, quotedWaId, reply) {
   }
 
   // אחרת — הטקסט עובר כמו שהוא לבוט/ים
+  // עוגן לנסיעה: "נ <טקסט>" או טקסט הנסיעה אחרי שהבוט ביקש אותו
+  if (incoming && (/^נ\s+\S/.test(t) || (s.expectRide && Date.now() - s.expectRide < 10 * 60e3 && !/^[נ\d]{1,2}$/.test(t)))) {
+    const first = t.replace(/^נ\s+/, '').split('\n')[0].replace(/[+\d-]{7,}/g, '').trim();
+    s.ride = { user: incoming, at: Date.now(), first: null, ids: new Set(), title: first.split(/\s+/).slice(0, 3).join(' '), which: which === 'rider' ? 'rider' : 'drive' };
+    s.expectRide = null;
+  }
   if (/^פ(\s|$)/.test(t)) setSearch(d.id, { text: t, to: which === 'both' ? ['drive', 'rider'] : [which], at: Date.now() });
   return sendTo(d, t, which === 'both' ? ['drive', 'rider'] : [which], reply);
 }

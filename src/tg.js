@@ -506,6 +506,21 @@ export async function mirrorClick(d, msgId, idx, which) {
 }
 
 // ---------- כפתורים שבתוך "הודעה עשירה" (Rich) של הדרייבוט ----------
+// גרסה עם הדגשות לוואטסאפ (*מודגש*)
+function richToMd(rt) {
+  if (rt == null) return '';
+  if (typeof rt === 'string') return rt;
+  if (Array.isArray(rt)) return rt.map(richToMd).join('');
+  if (rt.className === 'TextButton') return '';
+  if (rt.className === 'TextBold') {
+    const t = richToMd(rt.text);
+    const m = t.match(/^(\s*)([\s\S]*?)(\s*)$/);
+    return m[2] && !/\*/.test(m[2]) ? `${m[1]}*${m[2]}*${m[3]}` : t;
+  }
+  if (Array.isArray(rt.texts)) return rt.texts.map(richToMd).join('');
+  if (rt.text !== undefined) return richToMd(rt.text);
+  return '';
+}
 function richToText(rt) {
   if (rt == null) return '';
   if (typeof rt === 'string') return rt;
@@ -522,10 +537,12 @@ export function richParts(msg) {
   if (!rm?.blocks) return null;
   const seq = [];
   let title = '';
+  let inQuote = false;
   const walk = (b, inDetails) => {
     if (!b) return;
     if (Array.isArray(b)) return b.forEach(x => walk(x, inDetails));
     const cn = b.className || '';
+    if (/Blockquote/.test(cn)) { const q = inQuote; inQuote = true; if (Array.isArray(b.blocks)) walk(b.blocks, inDetails); else if (b.text) walk({ className: 'PageBlockParagraph', text: b.text }, inDetails); inQuote = q; return; }
     if (cn === 'PageBlockButtonRow' || Array.isArray(b.buttons)) {
       for (const btn of b.buttons || []) seq.push({ kind: 'btn', text: richToText(btn.text).trim(), type: btn.type });
       return;
@@ -544,7 +561,7 @@ export function richParts(msg) {
       findTB(b.text);
       for (const tb of tbs) seq.push({ kind: 'btn', text: richToText(tb.text).trim(), type: tb.type });
       const t = richToText(b.text).trim();
-      if (t) seq.push({ kind: 'text', text: t, inDetails });
+      if (t) { let md = richToMd(b.text).trim(); if (inQuote) md = md.split('\n').map(l => '> ' + l.replace(/^[\u200e\u200f]+/, '')).join('\n'); seq.push({ kind: 'text', text: t, md, inDetails }); }
     }
     for (const k of ['blocks', 'items', 'cells', 'rows']) if (Array.isArray(b[k])) walk(b[k], inDetails);
   };
@@ -557,7 +574,7 @@ export function richParts(msg) {
       let desc = '';
       if (next && next.kind === 'text') { desc = next.text; i++; }
       items.push({ text: x.text, desc, type: x.type });
-    } else if (x.kind === 'text') header.push(x.text);
+    } else if (x.kind === 'text') header.push(x.md || x.text);
   }
   return items.length ? { header, items, title } : null;
 }

@@ -135,7 +135,7 @@ export async function startWa2() {
             continue;
           }
           const quotedId = m.message?.extendedTextMessage?.contextInfo?.stanzaId || null;
-          await handlePrivate(d, text, quotedId, reply);
+          await handlePrivate(d, text, quotedId, reply, { key: m.key, message: m.message });
         } catch (e) { console.error('mirror', e); }
       }
     });
@@ -241,7 +241,7 @@ function pollChoice(sock, m) {
   return null;
 }
 
-async function sendInteractive(sock, jid, text, btns, menuTitle) {
+async function sendInteractive(sock, jid, text, btns, menuTitle, quoted) {
   const nf = btns.length <= 3
     ? btns.map(b => ({ name: 'quick_reply', buttonParamsJson: JSON.stringify({ display_text: b.title.slice(0, 20), id: b.id }) }))
     : [{ name: 'single_select', buttonParamsJson: JSON.stringify({ title: ('📋 ' + (menuTitle || 'כל הפעולות')).slice(0, 20), sections: [
@@ -253,6 +253,7 @@ async function sendInteractive(sock, jid, text, btns, menuTitle) {
       body: proto.Message.InteractiveMessage.Body.create({ text }),
       footer: proto.Message.InteractiveMessage.Footer.create({ text: getSetting('mirror_brand') || 'בוטיקס | הבוט שלך' }),
       nativeFlowMessage: proto.Message.InteractiveMessage.NativeFlowMessage.create({ buttons: nf, messageParamsJson: '' }),
+      ...(quoted ? { contextInfo: { stanzaId: quoted.key.id, participant: quoted.key.fromMe ? jidNormalizedUser(sock.user.id) : (quoted.key.participant || quoted.key.remoteJid), quotedMessage: quoted.message } } : {}),
     }),
   } } };
   const msg = generateWAMessageFromContent(jid, content, { userJid: sock.user.id });
@@ -277,17 +278,21 @@ async function sendRaw(phone, text, btns, alwaysText) {
   } catch { return null; }
 }
 
-setMirrorSender(async (phone, text, btns = [], menuTitle) => {
+setMirrorSender(async (phone, text, btns = [], menuTitle, opt = {}) => {
   if (!wa2.sock || wa2.status !== 'open') return null;
   const sock = wa2.sock;
   const jid = `${phone}@s.whatsapp.net`;
+  // ציטוט: הודעה של הסדרן ({key, message}) או הודעה שלנו (quoteId)
+  let quoted = opt.quote || null;
+  if (!quoted && opt.quoteId && sent.has(opt.quoteId)) quoted = { key: { remoteJid: jid, fromMe: true, id: opt.quoteId }, message: sent.get(opt.quoteId) };
+  if (opt.react) { try { await sock.sendMessage(jid, { react: { text: opt.react.emoji, key: opt.react.key } }); } catch (e) { console.log('react fail', e.message); } return null; }
   try {
     const mode = uiMode();
     if (btns.length && mode === 'buttons') {
-      try { return await sendInteractive(sock, jid, text, btns, menuTitle); }
+      try { return await sendInteractive(sock, jid, text, btns, menuTitle, quoted); }
       catch (e) { console.log('interactive failed, falling back', e.message); }
     }
-    const r = await sock.sendMessage(jid, { text });
+    const r = await sock.sendMessage(jid, { text }, quoted ? { quoted } : {});
     if (r?.key?.id) keep(r.key.id, r.message);
     if (btns.length && mode === 'poll') {
       const pb = btns.slice(0, 12);
