@@ -3,6 +3,7 @@
 import { Dispatchers, getSetting, setSetting } from './db.js';
 import { mirrorConv, mirrorSend, mirrorClick, mirrorClickRich, richParts, buttonsOfMsg, msgText } from './tg.js';
 import { busyDispatchers } from './flow.js';
+import { shorten } from './short.js';
 
 let sendWa = async () => null; // (phone, text) => waMsgId
 export function setMirrorSender(fn) { sendWa = fn; }
@@ -151,7 +152,7 @@ export async function handleButton(d, msgId, idx, reply, cmd, rich, which = 'dri
   try {
     const r = rich ? await mirrorClickRich(d, msgId, idx, which) : await mirrorClick(d, msgId, idx, which);
     if (r?.alert) await reply('💬 ' + r.alert);
-    if (r?.url) await reply((r.web ? '💳 לחץ על הקישור כדי לפתוח (תשלום / אפליקציה של הבוט):\n' : '🔗 ') + r.url);
+    if (r?.url) await reply(r.web ? '💳 לחץ כדי לפתוח:\n' + shorten(r.url) : '🔗 ' + (r.url.length > 120 ? shorten(r.url) : r.url));
     if (!r?.alert && !r?.url) console.log('mirror click result empty', which);
   } catch (e) { await reply('❌ ' + e.message); }
 }

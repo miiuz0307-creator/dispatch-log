@@ -27,6 +27,7 @@ const PASSWORD = process.env.ADMIN_PASSWORD || 'admin8080';
 const TOKEN = crypto.createHash('sha256').update('dl:' + PASSWORD).digest('hex');
 const PUB = path.resolve('public');
 
+import { shortGet } from './short.js';
 export function startServer() {
   const app = express();
   app.use(express.json());
@@ -39,6 +40,8 @@ export function startServer() {
 
   app.get('/', (_, res) => res.sendFile(path.join(PUB, 'admin.html')));
   app.get('/c/:token', (_, res) => res.sendFile(path.join(PUB, 'connect.html')));
+  // קישור קצר לדף תשלום / אפליקציה של בוט
+  app.get('/p/:id', (req, res) => { const u = shortGet(req.params.id); if (!u) return res.status(404).send('הקישור פג תוקף — לחץ שוב על הכפתור בוואטסאפ'); res.redirect(u); });
   app.get('/health', (_, res) => res.json({ ok: true, wa: wa.status }));
 
   app.post('/api/login', (req, res) => {
