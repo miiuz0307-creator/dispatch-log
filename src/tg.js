@@ -265,6 +265,14 @@ function makeConv(client, bot) {
   c.watch = new Map(); // הודעות ישנות שלחצו עליהן כפתור — בודקים אם הבוט עורך אותן
   c.poll = async () => {
     const msgs = await client.getMessages(bot, { limit: 8 });
+    // הבוט שולח לפעמים עשרות הודעות ברצף (רשימות) — מביאים את כל החדשות מאז הפעם הקודמת, לא רק 8 האחרונות
+    if (c.maxId && msgs.length && Math.min(...msgs.map(m => m.id)) > c.maxId + 1) {
+      try {
+        const more = await client.getMessages(bot, { minId: c.maxId, limit: 100 });
+        for (const m of more) if (m && !msgs.some(x => x.id === m.id)) msgs.push(m);
+      } catch {}
+    }
+    for (const m of msgs) if (m && m.id > (c.maxId || 0)) c.maxId = m.id;
     const now = Date.now();
     for (const [id, until] of c.watch) if (until < now) c.watch.delete(id);
     const extra = [...c.watch.keys()].filter(id => !msgs.some(m => m.id === id));
@@ -277,7 +285,7 @@ function makeConv(client, bot) {
       c.seen.add(key);
       if (c.primed) {
         c.events.push({ seq: ++c.seq, kind: 'poll', msg: m, text: msgText(m) });
-        if (c.events.length > 200) c.events.shift();
+        if (c.events.length > 600) c.events.shift();
       }
     }
     c.primed = true;

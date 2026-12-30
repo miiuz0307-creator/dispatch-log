@@ -905,7 +905,7 @@ function bufferList(d, s, ev, which) {
   const b = s.lbuf || (s.lbuf = { which, parts: new Map() });
   b.parts.set(ev.msg.id, ev.text);
   clearTimeout(b.timer);
-  b.timer = setTimeout(() => flushList(d, s).catch(e => console.log('list flush', e.message)), 7000);
+  b.timer = setTimeout(() => flushList(d, s).catch(e => console.log('list flush', e.message)), 20000);
 }
 const getLists = id => { try { return JSON.parse(getSetting('lists:' + id) || '{}'); } catch { return {}; } };
 async function flushList(d, s) {
