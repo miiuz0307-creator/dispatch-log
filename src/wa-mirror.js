@@ -432,3 +432,22 @@ setTimeout(async () => {
     for (const m of msgs.reverse()) console.log('PUBC', m.id, 'reply=' + (m.replyTo?.replyToMsgId || '-'), m.out ? 'OUT' : 'IN', new Date(m.date * 1000).toISOString().slice(11, 19), m.editDate ? 'edit ' + new Date(m.editDate * 1000).toISOString().slice(11, 19) : '', JSON.stringify(msgText(m).slice(0, 1500)));
   } catch (e) { console.log('PUBC err', e.message); }
 }, 40000);
+
+// בדיקה חד-פעמית: ספירת הרשימה השחורה האחרונה ישירות מהטלגרם
+setTimeout(async () => {
+  if (getSetting('probe:listcount1') === '1') return;
+  setSetting('probe:listcount1', '1');
+  try {
+    const d = Dispatchers.byWa('972532306885') || Dispatchers.all().find(x => x.id === 46);
+    const { mirrorConv, msgText } = await import('./tg.js');
+    const { parseList, isListChunk } = await import('./lists.js');
+    const c = await mirrorConv(d, 'drive');
+    const msgs = (await c.client.getMessages(c.bot, { limit: 200 })).filter(Boolean).sort((a, b) => a.id - b.id);
+    // הרשימה האחרונה: רצף הודעות-רשימה אחרי ה"מכין רשימה" האחרון
+    const startIdx = msgs.map(m => /מכין רשימה/.test(msgText(m))).lastIndexOf(true);
+    const chunks = msgs.slice(startIdx + 1).filter(m => !m.out && isListChunk(msgText(m)));
+    const l = parseList(chunks.map(m => msgText(m)));
+    const ids = chunks.map(m => m.id);
+    console.log('LISTCOUNT chunks', chunks.length, 'records', l.records.length, 'ids', ids[0], '..', ids[ids.length - 1], 'gaps', ids.filter((x, i) => i && x - ids[i - 1] > 1).length);
+  } catch (e) { console.log('LISTCOUNT err', e.message); }
+}, 40000);
