@@ -435,8 +435,8 @@ setTimeout(async () => {
 
 // בדיקה חד-פעמית: ספירת הרשימה השחורה האחרונה ישירות מהטלגרם
 setTimeout(async () => {
-  if (getSetting('probe:listcount1') === '1') return;
-  setSetting('probe:listcount1', '1');
+  if (getSetting('probe:listcount2') === '1') return;
+  setSetting('probe:listcount2', '1');
   try {
     const d = Dispatchers.byWa('972532306885') || Dispatchers.all().find(x => x.id === 46);
     const { mirrorConv, msgText } = await import('./tg.js');
@@ -448,6 +448,6 @@ setTimeout(async () => {
     const chunks = msgs.slice(startIdx + 1).filter(m => !m.out && isListChunk(msgText(m)));
     const l = parseList(chunks.map(m => msgText(m)));
     const ids = chunks.map(m => m.id);
-    console.log('LISTCOUNT chunks', chunks.length, 'records', l.records.length, 'ids', ids[0], '..', ids[ids.length - 1], 'gaps', ids.filter((x, i) => i && x - ids[i - 1] > 1).length);
+    const all = chunks.map(m => msgText(m)).join('\n'); console.log('LISTCOUNT2 debt', (all.match(/החוב:/g) || []).length, 'name', (all.match(/שם:/g) || []).length, 'phone', (all.match(/טלפון/g) || []).length, 'len', all.length, 'tail', JSON.stringify(all.slice(-300)), 'after', JSON.stringify(msgs.slice(msgs.findIndex(m => m.id === ids[ids.length - 1]) + 1).map(m => (m.out ? 'OUT ' : '') + msgText(m).slice(0, 80)))); console.log('LISTCOUNT chunks', chunks.length, 'records', l.records.length, 'ids', ids[0], '..', ids[ids.length - 1], 'gaps', ids.filter((x, i) => i && x - ids[i - 1] > 1).length);
   } catch (e) { console.log('LISTCOUNT err', e.message); }
 }, 40000);
