@@ -27,9 +27,7 @@ export function parseList(parts) {
       debt: debt ? Number(debt.replace(/,/g, '')) : null,
     });
   }
-  // מחיקת כפילויות (רשומה שנחתכה בין שתי הודעות)
-  const seen = new Set();
-  const uniq = records.filter(r => { const k = r.phone + '|' + r.debt; if (seen.has(k)) return false; seen.add(k); return true; });
+  const uniq = records;
   const title = (header.find(l => /\S/.test(l)) || 'רשימת נהגים').replace(/^[^\p{L}]+/u, '').replace(/\*/g, '').trim();
   return { title, header, records: uniq, total: uniq.reduce((a, r) => a + (r.debt || 0), 0) };
 }

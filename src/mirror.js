@@ -911,7 +911,24 @@ const getLists = id => { try { return JSON.parse(getSetting('lists:' + id) || '{
 async function flushList(d, s) {
   const b = s.lbuf; s.lbuf = null;
   if (!b) return;
-  const parts = [...b.parts.entries()].sort((x, y) => x[0] - y[0]).map(x => x[1]);
+  let parts = [...b.parts.entries()].sort((x, y) => x[0] - y[0]).map(x => x[1]);
+  // קוראים את כל הרשימה ישירות מהטלגרם (כדי שלא יחסר אף חלק)
+  try {
+    const ids = [...b.parts.keys()];
+    const c = await mirrorConv(d, b.which);
+    const got = [];
+    let minId = Math.min(...ids) - 4;
+    for (let i = 0; i < 10; i++) {
+      const batch = (await c.client.getMessages(c.bot, { minId, limit: 100, reverse: true })).filter(Boolean);
+      if (!batch.length) break;
+      got.push(...batch);
+      minId = Math.max(...batch.map(m => m.id));
+      if (batch.length < 100) break;
+    }
+    const chunks = got.filter(m => !m.out && isListChunk(clean(msgText(m)))).sort((x, y) => x.id - y.id);
+    console.log('list fetch', d.id, 'buffered', ids.length, 'telegram', chunks.length);
+    if (chunks.length >= ids.length) parts = chunks.map(m => msgText(m));
+  } catch (e) { console.log('list fetch err', e.message); }
   const list = parseList(parts);
   if (!list.records.length) { for (const t of parts) await sendWa(d.wa_phone, t); return; }
   const key = Date.now().toString(36);
