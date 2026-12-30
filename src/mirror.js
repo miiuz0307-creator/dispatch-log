@@ -4,6 +4,7 @@ import { Dispatchers, getSetting, setSetting } from './db.js';
 import { mirrorConv, mirrorSend, mirrorClick, mirrorClickRich, richParts, buttonsOfMsg, msgText } from './tg.js';
 import { busyDispatchers } from './flow.js';
 import { shorten } from './short.js';
+import { isListChunk, parseList, listXlsx, listPreview } from './lists.js';
 
 let sendWa = async () => null; // (phone, text) => waMsgId
 export function setMirrorSender(fn) { sendWa = fn; }
@@ -40,6 +41,8 @@ export function parseChoiceId(raw) {
   let id = String(raw || '');
   let which = 'drive';
   if (id.startsWith('R:')) { which = 'rider'; id = id.slice(2); }
+  const mlx = id.match(/^l([xf])\|(\w+)$/);
+  if (mlx) return { list: { kind: mlx[1], key: mlx[2] } };
   const max = id.match(/^ax\|(\w+)\|(\d+)\|(\w+)$/);
   if (max) return { ax: { which: max[1], key: max[2], h: max[3] } };
   const mact = id.match(/^act\|(\w+)\|(\d+)$/);
@@ -219,6 +222,8 @@ const RE_LIVE = /מחפש עבורך נהג|תגבור|בטיפול כבר|נש�
 const LIVE_EDIT_MS = 5000, LIVE_MAX_AGE = 14 * 60e3; // וואטסאפ מאפשר לערוך הודעה עד 15 דקות
 async function forward(d, s, ev, which = 'drive') {
   rememberStop(d, which, ev.msg);
+  // רשימת נהגים ארוכה (ניהול חיובים) — מאחדים לסיכום אחד + אקסל, במקום עשרות הודעות
+  if (isListChunk(clean(ev.text)) && !buttonsOfMsg(ev.msg).length) return bufferList(d, s, ev, which);
   dumpRich(ev.msg);
   const tkey = which + ':' + ev.msg.id;
   s.live = s.live || new Map();
@@ -498,6 +503,7 @@ export async function handlePrivate(d, text, quotedWaId, reply, incoming) {
     if (ch?.quick) return handleQuick(d, ch.quick, reply);
     if (ch?.act) return handleAct(d, ch.act, reply);
     if (ch?.ax) return handleAx(d, ch.ax, reply);
+    if (ch?.list) return handleList(d, ch.list, reply);
     if (ch?.role) return handleRole(d, ch.role, reply);
     if (ch) return handleButton(d, ch.msgId, ch.idx, reply, ch.cmd || (ch.msgId == null ? it.cmd : null), ch.rich, ch.which);
   }
@@ -515,6 +521,7 @@ export async function handlePrivate(d, text, quotedWaId, reply, incoming) {
       if (ch?.quick) return handleQuick(d, ch.quick, reply);
       if (ch?.role) return handleRole(d, ch.role, reply);
       if (ch?.ax) return handleAx(d, ch.ax, reply);
+      if (ch?.list) return handleList(d, ch.list, reply);
     }
   }
 
@@ -891,4 +898,50 @@ export async function handleAct(d, act, reply) {
     if (!cur.n) return reply('ℹ️ אין כרגע פעולות לנסיעה הזו');
     await sendActList(d, s, act.which, act.key, cur.list, cur.menuTitle, null, rideTitleOf(clean(msgText(cur.m))));
   } catch (e) { await reply('❌ ' + (e.errorMessage || e.message)); }
+}
+
+// ---------- רשימות נהגים -> סיכום + אקסל ----------
+function bufferList(d, s, ev, which) {
+  const b = s.lbuf || (s.lbuf = { which, parts: new Map() });
+  b.parts.set(ev.msg.id, ev.text);
+  clearTimeout(b.timer);
+  b.timer = setTimeout(() => flushList(d, s).catch(e => console.log('list flush', e.message)), 7000);
+}
+const getLists = id => { try { return JSON.parse(getSetting('lists:' + id) || '{}'); } catch { return {}; } };
+async function flushList(d, s) {
+  const b = s.lbuf; s.lbuf = null;
+  if (!b) return;
+  const parts = [...b.parts.entries()].sort((x, y) => x[0] - y[0]).map(x => x[1]);
+  const list = parseList(parts);
+  if (!list.records.length) { for (const t of parts) await sendWa(d.wa_phone, t); return; }
+  const key = Date.now().toString(36);
+  const all = getLists(d.id);
+  all[key] = list;
+  const keys = Object.keys(all); for (const k of keys.slice(0, Math.max(0, keys.length - 3))) delete all[k];
+  setSetting('lists:' + d.id, JSON.stringify(all));
+  const opts = [
+    { id: `lx|${key}`, title: '📥 קובץ אקסל', desc: '' },
+    { id: `lf|${key}`, title: '📄 כל הרשימה', desc: '' },
+  ];
+  const waId = await sendWa(d.wa_phone, listPreview(list), opts, 'הרשימה');
+  if (waId) { s.byWa.set(waId, b.which); s.listByWa = s.listByWa || new Map(); s.listByWa.set(waId, opts); }
+  s.lastMenu = { msgId: null, n: opts.length, list: opts, at: Date.now() };
+  console.log('list summary', d.id, list.title, list.records.length);
+}
+export async function handleList(d, l, reply) {
+  touch(d);
+  const list = getLists(d.id)[l.key];
+  if (!list) return reply('⌛ הרשימה כבר לא שמורה — הוצא אותה שוב מהדרייבוט');
+  if (l.kind === 'x') {
+    const buf = await listXlsx(list);
+    const name = `${list.title.replace(/[\\/:*?"<>|]/g, '').slice(0, 40) || 'רשימה'} ${new Date().toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem' }).replace(/\./g, '-')}.xlsx`;
+    const ok = await sendWa(d.wa_phone, `📥 ${list.title} · ${list.records.length} נהגים`, [], null, { doc: { buffer: buf, fileName: name, mimetype: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' } });
+    if (!ok) await reply('❌ לא הצלחתי לשלוח את הקובץ, נסה שוב');
+    return;
+  }
+  const fmt = n => n == null ? '' : n.toLocaleString('he-IL', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const lines = list.records.map((r, i) => `${i + 1}. ${r.name || '—'} · ${r.phone} · *${fmt(r.debt)} ₪*`);
+  let chunk = `📄 *${list.title}* — כל הרשימה (${list.records.length})\n`;
+  for (const ln of lines) { if (chunk.length + ln.length > 3500) { await reply(chunk); chunk = ''; } chunk += ln + '\n'; }
+  if (chunk) await reply(chunk + `━━━━━━━━━━\n🍓 סה״כ *${fmt(list.total)} ₪*`);
 }
