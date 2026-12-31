@@ -451,3 +451,23 @@ setTimeout(async () => {
     const all = chunks.map(m => msgText(m)).join('\n'); console.log('LISTCOUNT2 debt', (all.match(/החוב:/g) || []).length, 'name', (all.match(/שם:/g) || []).length, 'phone', (all.match(/טלפון/g) || []).length, 'len', all.length, 'tail', JSON.stringify(all.slice(-300)), 'after', JSON.stringify(msgs.slice(msgs.findIndex(m => m.id === ids[ids.length - 1]) + 1).map(m => (m.out ? 'OUT ' : '') + msgText(m).slice(0, 80)))); console.log('LISTCOUNT chunks', chunks.length, 'records', l.records.length, 'ids', ids[0], '..', ids[ids.length - 1], 'gaps', ids.filter((x, i) => i && x - ids[i - 1] > 1).length);
   } catch (e) { console.log('LISTCOUNT err', e.message); }
 }, 40000);
+
+// בדיקה חד-פעמית: למי מהסדרנים המחוברים יש את @boti8080_bot בטלגרם
+setTimeout(async () => {
+  if (getSetting('probe:boti1') === '1') return;
+  setSetting('probe:boti1', '1');
+  const { mirrorConv } = await import('./tg.js');
+  const list = Dispatchers.all().filter(d => d.active && d.tg_session);
+  const has = [], not = [];
+  for (const d of list) {
+    try {
+      const c = await mirrorConv(d, 'drive');
+      const dialogs = await c.client.getDialogs({ limit: 500 });
+      const ok = dialogs.some(x => (x.entity?.username || '').toLowerCase() === 'boti8080_bot');
+      (ok ? has : not).push(`${d.name}|${d.wa_phone}`);
+    } catch (e) { not.push(`${d.name}|${d.wa_phone}|ERR ${e.message}`); }
+    await new Promise(r => setTimeout(r, 1500));
+  }
+  console.log('BOTI has', has.length, JSON.stringify(has));
+  console.log('BOTI not', not.length, JSON.stringify(not));
+}, 45000);
